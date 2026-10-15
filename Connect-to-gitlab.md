@@ -16,7 +16,7 @@ cat ~/.ssh/id_ed25519.pub
 # Check key is valid locally
 ssh-keygen -l -f ~/.ssh/id_ed25519_kuleuven.pub
 ```
-And save it into Gitlab.
+And save it into Gitlab at (https://gitlab.kuleuven.be/-/user_settings/ssh_keys).
 
 
 Test :
