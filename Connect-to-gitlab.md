@@ -24,4 +24,12 @@ Test :
 ssh -T git@gitlab.kuleuven.be
 ```
 
+---
+### Clone the repository
+```bash
+git config --local user.name "Your Name"
+git config --local user.email "your.email@student.kuleuven.be"
 
+
+git clone git@gitlab.kuleuven.be:groep-t/courses/secsoft/2627/9.git
+```
