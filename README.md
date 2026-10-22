@@ -100,32 +100,53 @@ Flow :
 - `auth.py` manages the user Session.
 
 pytest :
-- test_login_success : valid username with correct password gets accepted.
-- test_login_wrong_password : valid username with a wrong password gets rejected
-- test_refresh_token_flow :  new access token is generated and returned.
-- test_cannot_use_access_token_as_refresh : self-descriptive.
-- test_access_token_flow: Validates SR-C2 (Secure session management). The token works exactly as intended.
-- test_tampered_access_token_rejected: Validates the integrity of the JWT.
-- test_missing_token_rejected: Validates Deny by Default. Mst presen a valid token.
-
+- `test_login_success`: Valid username with correct password gets accepted (Validates SR-C1).
+- `test_login_wrong_password`: Valid username with a wrong password gets rejected (Validates SR-C1).
+- `test_refresh_token_flow`: A valid refresh token generates a new access token (Validates SR-C2).
+- `test_cannot_use_access_token_as_refresh`: Prevents using short-lived access tokens to bypass expiration (Validates SR-C2).
+- `test_access_token_flow`: Proves the issued token works on protected routes (Validates SR-C2).
+- `test_tampered_access_token_rejected`: Modifying the JWT payload breaks the cryptographic signature, returning a 401 (Validates SR-C1 / Integrity).
+- `test_missing_token_rejected`: Routes are deny-by-default; missing tokens return a 401 (Validates SR-C3).
 ```bash
 pytest tests/hospital/routes/test_auth.py -v
 ```
 
-### Doctor flow
+### Doctor API
+Doctor can only access data for patients explicitly assigned to them in the database.
+
+pytest:
+- `test_doctor_sees_own_patients`: Verifies the API returns only the patients assigned to the logged-in doctor (Validates SR-C3).
+- `test_doctor_access_authorized_patient`: Positive scenario; a doctor successfully fetches measurements for an assigned patient (Validates SR-C3).
+- `test_doctor_blocked_from_unauthorized_patient`: Negative scenario; a doctor receives 403 Forbidden when trying to access a patient not in their assigned list (Validates SR-C3).
+- `test_patient_cannot_access_doctor_routes`: Negative scenario; a user with a valid token but the wrong role (patient) is blocked from doctor-only routes (Validates SR-C3 / RBAC).
+
+```bash
+pytest tests/hospital/routes/test_doctor.py -v
+```
 
 ### Researcher Flow
 
 
+### Audit Logging
 
 
 
+### Preventing Privilege Escalation (SR-C3, SR-C4)
+1. Cryptographic Integrity: If a user tries to modify the token to change their role, the cryptographic signature breaks. The server returns 401 Unauthorized before the request even reaches the route.
+
+2. RoleChecker Class: For routes requiring specific privileges (e.g., /api/doctor/patients), the RoleChecker dependency intercepts the request. It extracts the verified role from the token. If a patient sends their own valid JWT to a doctor's route, the RoleChecker sees "role": "patient", blocks the execution, and returns 403 Forbidden.
 
 
+
+---
 ### Dev changelog
 
-- V1.0 - 
+- V1.0 - Core Hospital Backend complete. Implemented modular routing (/auth, /doctor), JWT access/refresh tokens, bcrypt password hashing, and Doctor RBAC with object-level authorization. Added dedicated Pytest suites for DB, Auth, and Doctor routes.
 
+
+- V0.6 - Authentication and Role-Based Access Control (RBAC). Refactored API into `/routes` folder. Added `dependencies.py` for token validation and role checks.
+- V0.5 - Added dev endpoints (`/api/dev/seed`, `/delete`, `/reset`) for quick DB management. Protected them using environment variables (`ENV=production`).
+- V0.4 - Replaced raw SQL with SQLModel (ORM) for a Prisma-like schema. Added models.py and data/seed.json for easy database seeding.
 - V0.3 - Hospital FastAPI server running on port 8000. SQLite database initializes automatically on startup. Basic health-check endpoint (/) returns 200 OK.
 - v0.2 - architecture: Every component acts as a microservice/Web Server. BLE simulated via HTTP.
 - V0.1 - Initial file structure created, empty folders for all actors.
