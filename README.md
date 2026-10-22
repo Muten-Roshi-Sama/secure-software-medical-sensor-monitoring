@@ -17,11 +17,8 @@
 
 ### Project Structure
 ```bash
-/Diagrams        <- .mmd files
-/ThreatModel     <- Excel or Markdown with assumptions, threats, requirements
-/Report          <- Typst file, one per team, or shared
-README.md        <- one paragraph on what the project is + how to run (TBD for now)
-.gitignore       <- Python, Typst build artifacts, .venv, etc.
+/data
+/tests
 /src
 ├── /sensor
 │   └── sensor.py            # Emulates the medical sensor. Encrypts & signs data.
@@ -55,7 +52,7 @@ pip install -r requirements.txt
 ```
 
 
-### Start the PoC
+### Start the Project
 ```bash
 # Start the hospital webserver
 uvicorn src.hospital.main:app --reload --port 8000
@@ -67,6 +64,7 @@ Run all tests
 pytest tests/ -v
 ```
 
+See all endpoints at `http://127.0.0.1:8000/docs`
 
 ---
 
@@ -136,10 +134,36 @@ pytest:
 pytest tests/hospital/routes/test_researcher.py -v
 ```
 
+### Patient API
+Patient API is minimal by design. It only allows patients to view their own medical measurements. 
+-> aka smartphone can consult its own metrics.
+
+pytest:
+- `test_patient_sees_own_measurements`: Positive scenario; a patient successfully fetches their own data using the /me endpoint (Validates SR-C3).
+- `test_patient_cannot_access_doctor_routes`: Negative scenario; a patient tries to hit the doctor's endpoint and is blocked with a 403 Forbidden (Validates SR-C3 / RBAC).
+- `test_patient_route_ignores_manual_ids`: Proves the server ignores malicious URL parameters and strictly uses the identity from the verified token (Validates SR-C3).
+
+```bash
+pytest tests/hospital/routes/test_patient.py -v
+```
 
 
 ### Audit Logging
 
+
+TODO :
+- Audit Logging (SR-D1, SR-D2)
+- Rate Limiting (SR-E1)
+- Data Ingestion Endpoint (SR-A1, SR-A2, SR-A3)
+- Secure Transport (HTTPS / TLS) (SR-A6)
+
+- Dockerization
+
+
+Unreasonable requirements :
+- `HSM / KMS (SR-B1)`: In a production system, encryption keys would be stored in an HSM. In our PoC, they are securely loaded via environment variables.
+- `FIDO2/MFA (SR-C1)`: Our PoC uses passwords. In production, this would be extended with WebAuthn.
+- `WORM Storage (SR-D2)`: Our PoC uses a hash-chain in SQLite. In production, this would write to an immutable cloud storage bucket.
 
 
 ### Preventing Privilege Escalation (SR-C3, SR-C4)
@@ -164,11 +188,6 @@ pytest tests/hospital/routes/test_researcher.py -v
 - v0.0 - Initial commit, README created.
 
 
-TODO : 
-- hospital flask server
-- simulate user
-- simulate ble
-- encapsulate into docker
 
 
 
@@ -234,14 +253,12 @@ Create simple Python CLI scripts that log in and request data.
 - Deadline: 30/11/2026 – 23:59 CET 
 - Main focus: security, not full product functionality 
 
- 
 
 Presentation 
 - 30 minutes including Q&A 
 - Focus on security requirements, design, and implementation 
 - Every group member must be able to answer every question 
 
- 
 
 Grading Criteria 
 - Explanation for security decisions and assumptions 
@@ -249,10 +266,9 @@ Grading Criteria
 - Quality of the security implementation 
 - Presentation + Q&A 
 
- 
-
-
-
+---
+## License
+.
 
 
 
