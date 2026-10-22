@@ -4,39 +4,56 @@
 
 
 ### Architecture & Stack
-- Language: Python 3.11+ 
-- Hospital server: FastAPI (or Flask if you prefer something even simpler) 
-- Database: SQLite (single file, no setup, easy to inspect) 
-- Crypto: cryptography library (AES-GCM, secure random, etc.) 
-- Password hashing: passlib with Argon2 or bcrypt 
-- Validation: Pydantic (comes with FastAPI) 
-- Containerisation: Docker Compose (optional but nice for team consistency) 
-- Diagrams: Mermaid 
+- Language: Python 3.11+
+- Hospital server: FastAPI
+- Database: SQLite (single file, easy to inspect)
+- Crypto: cryptography library (AES-GCM, secure random)
+- Password hashing: bcrypt (salted)
+- Auth: pyjwt (JSON Web Tokens)
+- Validation: Pydantic (comes with FastAPI)
+- Containerisation: Docker Compose (planned)
+- Diagrams: Mermaid
 
 
 
 ### Project Structure
 ```bash
 /data
+└── seed.json                # Initial users, sensors, and assignments
+
 /tests
+└── /hospital
+    ├── conftest.py          # Pytest fixtures (DB setup, client, auth headers)
+    ├── test_database.py
+    └── /routes
+        ├── test_auth.py
+        ├── test_doctor.py
+        ├── test_patient.py
+        └── test_researcher.py
+
 /src
+├── /attacker                # Scripts to demo negative security scenarios
+├── /doctor
+│   └── main.py              # CLI Client: Logs in and fetches patient data
+├── /researcher              # CLI Client: Fetches anonymized data
 ├── /sensor
-│   └── sensor.py            # Emulates the medical sensor. Encrypts & signs data.
-├── /smartphone
-│   └── relay.py             # Emulates the untrusted phone. Relays opaque ciphertext.
-├── /hospital
-│   ├── main.py              # FastAPI server (receives data, checks access control).
-│   ├── database.py          # SQLite setup (users, data, logs).
-│   ├── auth.py              # RBAC logic (doctor, patient, researcher).
-│   └── logging_service.py   # Hash-chain logging.
-├── /client
-│   ├── doctor.py            # CLI to query data as a doctor.
-│   └── researcher.py        # CLI to query anonymized data as a researcher.
-├── /tests
-│   └── test_security.py     # Pytest to show negative scenarios fail.
-├── requirements.txt
-├── docker-compose.yml
-└── README.md
+│   └── simulate_ingest.py   # Simulates the sensor encrypting and sending data
+├── /smartphone              # (For teammate: Emulates untrusted relay)
+└── /hospital
+    ├── main.py              # FastAPI entry point & Lifespan
+    ├── database.py          # SQLite engine & seeding logic
+    ├── models.py            # SQLModel tables (Users, Sensors, Measurements...)
+    ├── dependencies.py      # JWT validation & RoleChecker
+    └── /routes
+        ├── auth.py          # Login & Refresh tokens
+        ├── doctor.py        # Doctor endpoints (RBAC)
+        ├── patient.py       # Patient endpoints (/me)
+        ├── researcher.py    # Researcher endpoints (Anonymized data)
+        └── ingest.py        # Receives and decrypts sensor data
+
+pytest.ini                   # Fixes module import paths
+requirements.txt
+README.md
 ```
 
 
@@ -57,14 +74,15 @@ pip install -r requirements.txt
 # Start the hospital webserver
 uvicorn src.hospital.main:app --reload --port 8000
 ```
+See all endpoints at `http://127.0.0.1:8000/docs`
+
 
 ### Pytest
-Run all tests
 ```bash
+# Run all tests
 pytest tests/ -v
 ```
 
-See all endpoints at `http://127.0.0.1:8000/docs`
 
 ---
 
@@ -156,6 +174,9 @@ TODO :
 - Rate Limiting (SR-E1)
 - Data Ingestion Endpoint (SR-A1, SR-A2, SR-A3)
 - Secure Transport (HTTPS / TLS) (SR-A6)
+
+- use /doctor, /researcher... to add a small script/UI to show the flow of each user for the presentation
+- use /attacker to add small scripts that try to break (can basically reuse pytests).
 
 - Dockerization
 
