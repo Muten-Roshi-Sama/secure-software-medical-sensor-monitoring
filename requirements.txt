@@ -12,6 +12,9 @@ sqlmodel
 cryptography
 passlib[argon2]
 
+# ---- Auth & JWT ----
+bcrypt
+pyjwt
 
 
 # ----- Testing suite -----

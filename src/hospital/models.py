@@ -1,7 +1,8 @@
 # src/hospital/models.py
 from typing import Optional, List
+from datetime import datetime, timezone
 from sqlmodel import Field, Relationship, SQLModel
-import datetime
+
 
 '''
 USERS :
@@ -26,12 +27,13 @@ AnonymMeasurement :
 
 '''
 
+
 class User(SQLModel, table=True):
     __tablename__ = "users"
 
     id: Optional[int] = Field(default=None, primary_key=True)
     username: str = Field(unique=True, index=True)
-    role: str = Field(index=True) # 'doctor', 'patient', 'researcher'
+    role: str = Field(index=True)
     password_hash: str
     
     sensors: List["Sensor"] = Relationship(back_populates="patient")
@@ -59,7 +61,8 @@ class Measurement(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     sensor_id: int = Field(foreign_key="sensors.id")
     value: str
-    recorded_at: datetime.datetime = Field(default_factory=datetime.datetime.utcnow)
+    # Notice the type hint is just 'datetime' (the class), and the default uses timezone.utc
+    recorded_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     
     sensor: Optional[Sensor] = Relationship(back_populates="measurements")
 
@@ -69,4 +72,5 @@ class AnonymMeasurement(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     sensor_type: str
     value: str
-    recorded_at: datetime.datetime = Field(default_factory=datetime.datetime.utcnow)
+    # Same fix here
+    recorded_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

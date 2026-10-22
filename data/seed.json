@@ -1,10 +1,10 @@
 {
   "users": [
-    { "username": "dr_smith", "role": "doctor", "password": "hashed_password_123" },
-    { "username": "dr_house", "role": "doctor", "password": "hashed_password_123" },
-    { "username": "patient_john", "role": "patient", "password": "hashed_password_123" },
-    { "username": "patient_jane", "role": "patient", "password": "hashed_password_123" },
-    { "username": "researcher_alice", "role": "researcher", "password": "hashed_password_123" }
+    { "username": "dr_smith", "role": "doctor", "password": "password123" },
+    { "username": "dr_house", "role": "doctor", "password": "password123" },
+    { "username": "patient_john", "role": "patient", "password": "password123" },
+    { "username": "patient_jane", "role": "patient", "password": "password123" },
+    { "username": "researcher_alice", "role": "researcher", "password": "password123" }
   ],
   "sensors": [
     { "sensor_uuid": "sensor-abc-123", "patient_username": "patient_john", "sensor_type": "heart_rate" },
