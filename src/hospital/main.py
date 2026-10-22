@@ -1,48 +1,42 @@
 # src/hospital/main.py
-import sqlite3
 import os
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, APIRouter, Depends
+from .database import init_db_and_seed, seed_db, drop_db
 
-# Initialize the FastAPI app
-app = FastAPI(
-    title="Hospital Secure Server",
-    description="Backend for the Remote Patient Monitoring PoC",
-    version="0.1.0"
-)
-
-# Define the absolute path for the SQLite database
-# This ensures the DB is created inside the /src/hospital/ folder regardless of where you run the command
-DB_PATH = os.path.join(os.path.dirname(__file__), "hospital.db")
-
-def init_db():
-    """Initializes the SQLite database and creates the basic tables."""
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    
-    # Table for storing encrypted measurements
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS measurements (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            patient_id TEXT NOT NULL,
-            payload TEXT NOT NULL,
-            received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    ''')
-    
-    conn.commit()
-    conn.close()
+app = FastAPI(title="Hospital Secure Server")
 
 @app.on_event("startup")
 def startup_event():
-    """Runs automatically when the server starts."""
     print("[*] Starting Hospital Server...")
-    init_db()
-    print(f"[*] SQLite Database initialized at: {DB_PATH}")
+    # init_db_and_seed()
 
 @app.get("/")
 def health_check():
-    """Basic endpoint to verify the server is running and reachable."""
-    return {
-        "status": "healthy",
-        "service": "Hospital API"
-    }
+    return {"status": "healthy", "service": "Hospital API"}
+
+# --- DEV ROUTER SETUP ---
+dev_router = APIRouter(prefix="/api/dev", tags=["Development"])
+
+def verify_dev_mode():
+    if os.getenv("ENV", "dev").lower() == "production":
+        raise HTTPException(status_code=403, detail="Dev endpoints disabled in production.")
+
+dev_router.dependencies.append(Depends(verify_dev_mode))
+
+@dev_router.post("/seed")
+def dev_seed_database():
+    seed_db()
+    return {"message": "Database seeded successfully (or already contained data)."}
+
+@dev_router.delete("/delete")
+def dev_delete_database():
+    drop_db()
+    return {"message": "Database deleted (all tables dropped)."}
+
+@dev_router.post("/reset")
+def dev_reset_database():
+    drop_db()
+    seed_db()
+    return {"message": "Database reset (dropped and re-seeded)."}
+
+app.include_router(dev_router)

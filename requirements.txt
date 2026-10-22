@@ -1,6 +1,22 @@
+
+# ---- WebServers -----
 fastapi
 uvicorn
+
+# ---- Database ----
+requests
+sqlmodel
+
+
+# ---- Libs -----
 cryptography
 passlib[argon2]
+
+
+
+# ----- Testing suite -----
 pydantic
 pytest
+httpx
+
+

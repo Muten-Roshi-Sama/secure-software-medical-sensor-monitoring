@@ -1,0 +1,72 @@
+# src/hospital/models.py
+from typing import Optional, List
+from sqlmodel import Field, Relationship, SQLModel
+import datetime
+
+'''
+USERS :
+    - can be Patients / Doctors / Researcher
+
+
+SENSOR :
+    - holds the sensorID, type and measurement table.
+
+MEASUREMENT :
+    - Holds the data stream of sensors.
+
+DoctorPatientLink :
+    - Which patients belong to which doctor.
+    - A doctor can have many patients, and a patient can have many doctors.
+
+
+AnonymMeasurement :
+    - Aggregates sensor measurements.
+    - Removes any patient or sensor ID.
+
+
+'''
+
+class User(SQLModel, table=True):
+    __tablename__ = "users"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    username: str = Field(unique=True, index=True)
+    role: str = Field(index=True) # 'doctor', 'patient', 'researcher'
+    password_hash: str
+    
+    sensors: List["Sensor"] = Relationship(back_populates="patient")
+
+class Sensor(SQLModel, table=True):
+    __tablename__ = "sensors"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    sensor_uuid: str = Field(unique=True, index=True)
+    sensor_type: str
+    patient_id: int = Field(foreign_key="users.id")
+    
+    patient: Optional[User] = Relationship(back_populates="sensors")
+    measurements: List["Measurement"] = Relationship(back_populates="sensor")
+
+class DoctorPatientLink(SQLModel, table=True):
+    __tablename__ = "doctor_patient_list"
+
+    doctor_id: int = Field(foreign_key="users.id", primary_key=True)
+    patient_id: int = Field(foreign_key="users.id", primary_key=True)
+
+class Measurement(SQLModel, table=True):
+    __tablename__ = "measurements"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    sensor_id: int = Field(foreign_key="sensors.id")
+    value: str
+    recorded_at: datetime.datetime = Field(default_factory=datetime.datetime.utcnow)
+    
+    sensor: Optional[Sensor] = Relationship(back_populates="measurements")
+
+class AnonymMeasurement(SQLModel, table=True):
+    __tablename__ = "anonym_measurements"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    sensor_type: str
+    value: str
+    recorded_at: datetime.datetime = Field(default_factory=datetime.datetime.utcnow)

@@ -1,0 +1,19 @@
+{
+  "users": [
+    { "username": "dr_smith", "role": "doctor", "password": "hashed_password_123" },
+    { "username": "dr_house", "role": "doctor", "password": "hashed_password_123" },
+    { "username": "patient_john", "role": "patient", "password": "hashed_password_123" },
+    { "username": "patient_jane", "role": "patient", "password": "hashed_password_123" },
+    { "username": "researcher_alice", "role": "researcher", "password": "hashed_password_123" }
+  ],
+  "sensors": [
+    { "sensor_uuid": "sensor-abc-123", "patient_username": "patient_john", "sensor_type": "heart_rate" },
+    { "sensor_uuid": "sensor-def-456", "patient_username": "patient_john", "sensor_type": "blood_pressure" },
+    { "sensor_uuid": "sensor-ghi-789", "patient_username": "patient_jane", "sensor_type": "heart_rate" }
+  ],
+  "doctor_assignments": [
+    { "doctor_username": "dr_smith", "patient_username": "patient_john" },
+    { "doctor_username": "dr_smith", "patient_username": "patient_jane" },
+    { "doctor_username": "dr_house", "patient_username": "patient_john" }
+  ]
+}
