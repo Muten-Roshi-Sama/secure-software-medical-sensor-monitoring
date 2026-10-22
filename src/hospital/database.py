@@ -24,7 +24,7 @@ def seed_db():
         # Insert Users with HASHED passwords
         for u in seed_data["users"]:
             # Hash the plaintext password from JSON
-            hashed_pw = bcrypt.hashpw(u["password"].encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+            hashed_pw = bcrypt.hashpw(u["password"].encode('utf-8'), bcrypt.gensalt()).decode('utf-8')     #! hashing and salting !
             session.add(User(username=u["username"], role=u["role"], password_hash=hashed_pw))
         session.commit()
 

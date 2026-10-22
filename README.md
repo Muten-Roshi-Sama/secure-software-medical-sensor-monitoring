@@ -55,15 +55,66 @@ pip install -r requirements.txt
 ```
 
 
-### Start the PoF
+### Start the PoC
 ```bash
 # Start the hospital webserver
 uvicorn src.hospital.main:app --reload --port 8000
 ```
 
+### Pytest
+Run all tests
+```bash
+pytest tests/ -v
+```
+
+
+---
+
+
+## Hospital Server :
+
+### Datbase Model
+Defined using SQLModel in `src/hospital/models.py`.
+TODO : explain and justify choices.
+
+### Dev routes 
+Manage the database using /data/seed.json:
+```bash
+curl -X POST http://127.0.0.1:8000/api/dev/seed
+curl -X POST http://127.0.0.1:8000/api/dev/delete
+curl -X POST http://127.0.0.1:8000/api/dev/reset
+
+# Pytest - (this will completely reset the db !)
+pytest tests/hospital/test_database.py -v
+```
+(Note: Dev routes are disabled in production via environment variables!)
 
 
 
+### Authentification
+Use `bcrypt` for password hashing/salting and `pyjwt` for JWTs. 
+
+Flow :
+- `database.py` hashes and salts the passwords using `bcrypt`.
+- `dependencies.py` creates the jwt tokens, and does the token validation (access and refresh).
+- `auth.py` manages the user Session.
+
+pytest :
+- test_login_success : valid username with correct password gets accepted.
+- test_login_wrong_password : valid username with a wrong password gets rejected
+- test_refresh_token_flow :  new access token is generated and returned.
+- test_cannot_use_access_token_as_refresh : self-descriptive.
+- test_access_token_flow: Validates SR-C2 (Secure session management). The token works exactly as intended.
+- test_tampered_access_token_rejected: Validates the integrity of the JWT.
+- test_missing_token_rejected: Validates Deny by Default. Mst presen a valid token.
+
+```bash
+pytest tests/hospital/routes/test_auth.py -v
+```
+
+### Doctor flow
+
+### Researcher Flow
 
 
 
@@ -74,6 +125,8 @@ uvicorn src.hospital.main:app --reload --port 8000
 ### Dev changelog
 
 - V1.0 - 
+
+- V0.3 - Hospital FastAPI server running on port 8000. SQLite database initializes automatically on startup. Basic health-check endpoint (/) returns 200 OK.
 - v0.2 - architecture: Every component acts as a microservice/Web Server. BLE simulated via HTTP.
 - V0.1 - Initial file structure created, empty folders for all actors.
 - v0.0 - Initial commit, README created.
