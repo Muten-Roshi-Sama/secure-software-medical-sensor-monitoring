@@ -4,7 +4,7 @@ from sqlmodel import Session, select
 
 from src.hospital.main import app
 from src.hospital.database import drop_db, seed_db, engine
-from src.hospital.models import Sensor, Measurement, User
+from src.hospital.models import Sensor, Measurement, User, AnonymMeasurement
 
 client = TestClient(app)
 
@@ -21,12 +21,20 @@ def setup_database():
     drop_db()
     seed_db()
     
-    # Add a dummy measurement for testing
+    # Add dummy data for testing
     with Session(engine) as session:
+        # 1. Seed raw measurement for Doctor/Patient tests
         sensor = session.exec(select(Sensor).where(Sensor.sensor_uuid == "sensor-abc-123")).first()
         if sensor:
             session.add(Measurement(sensor_id=sensor.id, value="Heart Rate 85"))
-            session.commit()
+            
+        # 2. Seed anonymized measurements for Researcher tests (NEW)
+        session.add(AnonymMeasurement(sensor_type="heart_rate", value="85"))
+        session.add(AnonymMeasurement(sensor_type="blood_pressure", value="120/80"))
+        
+        # Commit all changes at once
+        session.commit()
+        
     yield
     drop_db()
     seed_db()

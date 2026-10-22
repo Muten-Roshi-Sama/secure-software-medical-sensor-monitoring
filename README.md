@@ -124,7 +124,18 @@ pytest:
 pytest tests/hospital/routes/test_doctor.py -v
 ```
 
-### Researcher Flow
+### Researcher API
+Researchers can only access an anonymized dataset that contains no links to patient identities or specific sensors.
+
+pytest:
+- `test_researcher_accesses_anonymized_data`: Positive scenario; a researcher successfully retrieves the anonymized dataset (Validates SR-C5).
+- `test_researcher_cannot_access_raw_patient_data`: Negative scenario; a researcher tries to access identifiable data via the doctor's routes and is blocked with a 403 Forbidden (Validates SR-C5 / RBAC).
+- `test_doctor_cannot_access_anonymized_data`: Negative scenario; a doctor tries to access the research data and is blocked (Validates role separation).
+
+```bash
+pytest tests/hospital/routes/test_researcher.py -v
+```
+
 
 
 ### Audit Logging
