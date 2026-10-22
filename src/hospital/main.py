@@ -1,14 +1,19 @@
-# src/hospital/main.py
 import os
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, APIRouter, Depends
 from .database import init_db_and_seed, seed_db, drop_db
 
-app = FastAPI(title="Hospital Secure Server")
-
-@app.on_event("startup")
-def startup_event():
+# --- 1. NEW LIFESPAN MANAGER ---
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # This runs BEFORE the server starts
     print("[*] Starting Hospital Server...")
-    # init_db_and_seed()
+    init_db_and_seed()
+    yield
+    # This runs AFTER the server stops (cleanup could go here)
+
+# --- 2. PASS IT TO FASTAPI ---
+app = FastAPI(title="Hospital Secure Server", lifespan=lifespan)
 
 @app.get("/")
 def health_check():
