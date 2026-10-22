@@ -1,6 +1,6 @@
-# fastapi
-# uvicorn
-# cryptography
-# passlib[argon2]
-# pydantic
-# pytest
+fastapi
+uvicorn
+cryptography
+passlib[argon2]
+pydantic
+pytest
