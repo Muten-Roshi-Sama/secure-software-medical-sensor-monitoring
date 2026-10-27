@@ -1,0 +1,10 @@
+flowchart LR
+    Sensor --- Phone --- Server
+    Server --- Administrator
+    
+    Server --- Database
+    
+    Database --- SecureLogging[Secure Logging]
+    Database --- DoctorPortal[Doctor Portal]
+    Database --- ResearcherPortal[Researcher Portal]
+    Database --- PatientPortal[Patient Portal]
