@@ -1,0 +1,1 @@
+"""Trusted simulated medical sensor."""

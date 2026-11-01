@@ -1,5 +1,6 @@
 # tests/routes/test_auth.py
 from fastapi.testclient import TestClient
+import base64
 from src.hospital.main import app
 from tests.hospital.conftest import DOCTOR_SMITH, client
 
@@ -56,9 +57,12 @@ def test_tampered_access_token_rejected():
     login_res = client.post("/api/auth/login", json=DOCTOR_SMITH)
     valid_token = login_res.json()["access_token"]
     
-    # 2. Tamper with the token (change the last character)
-    # JWTs are signed. Changing even one character breaks the signature.
-    tampered_token = valid_token[:-1] + ("A" if valid_token[-1] != "A" else "B")
+    # Modify actual signature bytes, not merely unused Base64 padding bits.
+    header, payload, signature = valid_token.split(".")
+    altered = bytearray(base64.urlsafe_b64decode(signature + "=" * (-len(signature) % 4)))
+    altered[0] ^= 1
+    changed_signature = base64.urlsafe_b64encode(altered).decode("ascii").rstrip("=")
+    tampered_token = f"{header}.{payload}.{changed_signature}"
     
     # 3. Try to use it
     headers = {"Authorization": f"Bearer {tampered_token}"}

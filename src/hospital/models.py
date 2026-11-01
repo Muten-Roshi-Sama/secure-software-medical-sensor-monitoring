@@ -74,3 +74,11 @@ class AnonymMeasurement(SQLModel, table=True):
     value: str
     # Same fix here
     recorded_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class SensorReplayState(SQLModel, table=True):
+    """Provisioned replay state; incoming requests may never create/reset it."""
+    __tablename__ = "sensor_replay_state"
+    sensor_id: int = Field(foreign_key="sensors.id", primary_key=True)
+    last_counter: int = Field(default=0, ge=0, le=2**63 - 1)
+    key_fingerprint: str = Field(min_length=64, max_length=64)

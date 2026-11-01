@@ -1,10 +1,13 @@
 import pytest
+import hashlib
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from src.hospital.main import app
 from src.hospital.database import drop_db, seed_db, engine
-from src.hospital.models import Sensor, Measurement, User, AnonymMeasurement
+from src.hospital.models import Sensor, Measurement, User, AnonymMeasurement, SensorReplayState
+from src.hospital.storage import protect_value
+from src.common.settings import load_hospital_secrets
 
 client = TestClient(app)
 
@@ -26,11 +29,22 @@ def setup_database():
         # 1. Seed raw measurement for Doctor/Patient tests
         sensor = session.exec(select(Sensor).where(Sensor.sensor_uuid == "sensor-abc-123")).first()
         if sensor:
-            session.add(Measurement(sensor_id=sensor.id, value="Heart Rate 85"))
+            row = Measurement(sensor_id=sensor.id, value="")
+            session.add(row)
+            session.flush()
+            protect_value(row, "Heart Rate 85")
             
         # 2. Seed anonymized measurements for Researcher tests (NEW)
-        session.add(AnonymMeasurement(sensor_type="heart_rate", value="85"))
-        session.add(AnonymMeasurement(sensor_type="blood_pressure", value="120/80"))
+        for kind, value in [("heart_rate", "85"), ("blood_pressure", "120/80")]:
+            row = AnonymMeasurement(sensor_type=kind, value="")
+            session.add(row)
+            session.flush()
+            protect_value(row, value)
+
+        keys = load_hospital_secrets()["sensor_keys"]
+        for sensor in session.exec(select(Sensor)).all():
+            session.add(SensorReplayState(sensor_id=sensor.id, last_counter=0,
+                key_fingerprint=hashlib.sha256(keys[sensor.sensor_uuid]).hexdigest()))
         
         # Commit all changes at once
         session.commit()

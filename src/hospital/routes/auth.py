@@ -5,7 +5,7 @@ import bcrypt
 import jwt
 from ..database import engine
 from ..models import User
-from ..dependencies import create_access_token, create_refresh_token, SECRET_KEY, ALGORITHM
+from ..dependencies import create_access_token, create_refresh_token, decode_token
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -18,6 +18,9 @@ class RefreshRequest(BaseModel):
 
 @router.post("/login")
 def login(request: LoginRequest):
+    # bcrypt rejects passwords longer than 72 bytes; return a normal auth error.
+    if len(request.password.encode("utf-8")) > 72:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
     with Session(engine) as session:
         user = session.exec(select(User).where(User.username == request.username)).first()
         if not user or not bcrypt.checkpw(request.password.encode(), user.password_hash.encode()):
@@ -33,9 +36,7 @@ def login(request: LoginRequest):
 @router.post("/refresh")
 def refresh_token(request: RefreshRequest):
     try:
-        payload = jwt.decode(request.refresh_token, SECRET_KEY, algorithms=[ALGORITHM])
-        if payload.get("type") != "refresh":
-            raise HTTPException(status_code=401, detail="Invalid token type")
+        payload = decode_token(request.refresh_token, "refresh")
         
         user_id = payload.get("user_id")
         with Session(engine) as session:

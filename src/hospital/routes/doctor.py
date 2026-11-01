@@ -4,6 +4,7 @@ from sqlmodel import Session, select
 from ..database import engine
 from ..models import User, Sensor, DoctorPatientLink, Measurement
 from ..dependencies import RoleChecker
+from ..storage import read_value
 
 router = APIRouter(prefix="/api/doctor", tags=["Doctor"])
 require_doctor = RoleChecker(["doctor"])
@@ -54,5 +55,5 @@ def get_patient_measurements(patient_id: int, current_user: User = Depends(requi
         
         return {
             "patient_id": patient_id, 
-            "measurements": [{"value": m.value, "time": m.recorded_at} for m in measurements]
+            "measurements": [{"value": read_value(m), "time": m.recorded_at} for m in measurements]
         }
