@@ -127,26 +127,41 @@ pytest tests/hospital/routes/test_auth.py -v
 ```
 
 ### Audit logging
-goal is a tamper-evident hash chain: every entry contains H(prev_hash || entry_data), so if anyone modifies or deletes a record, the chain breaks and verification fails.
+Goal: Create a tamper-evident hash chain where every entry contains `H(prev_hash || entry_data)`. If anyone modifies or deletes a record, the chain breaks and verification fails.
 
-Create a log of every action taken by any actor, its results and its parameters.
+The system creates a log of every action taken by any actor, including its results, parameters, and the identity of the actor. In `src/hospital/audit.py`, we define reusable functions to write to the log table and verify the hash chain's integrity.
 
-In `/hospital/audit.py` we define reusable functions to write on the log table and verify the hashed chain's integrity.
+
 
 #### Usage in other files
-The pattern is: call `log_action(...)` inside the same with `Session(engine)` block, then commit. For denials, use `log_denial()` and then raise.
-
-Use `log_action` for all actions, `log_denial` requires an authenticated user.
-
-pytest :
-- 
+- The pattern is to call `log_action(...)` inside the same `with Session(engine)` block as the database operation, then commit (ensuring atomicity).
+- For denials, use `log_denial()` and then raise the HTTP exception.
+- Use `log_action` for all actions (including anonymous actions like failed logins or sensor ingestion). `log_denial` requires an authenticated `User` object and is used inside `RoleChecker` and object-level authorization checks.
 
 
+
+Added a dev route to verify the log chain integrity in `/hospital/main.py`
+
+Pytest:
+- `test_login_writes_audit_entry`: Successful logins are logged (Validates SR-D1).
+- `test_failed_login_logged_with_username`: Failed logins are logged with the attempted username (Validates SR-D1).
+- `test_doctor_read_logs_success`: Successful data reads by doctors are logged (Validates SR-D1).
+- `test_doctor_denial_logged`: Access denied by object-level authorization (e.g., wrong patient) is logged (Validates SR-D1).
+- `test_role_check_denial_is_logged`: Access denied by the RoleChecker (RBAC) is logged (Validates SR-D1).
+- `test_researcher_denial_on_doctor_route_is_logged`: Cross-role access attempts are logged (Validates SR-D1).
+- `test_chain_is_intact_after_activity`: Proves the chain remains verifiably intact after normal operations (Validates SR-D2).
+- `test_chain_detects_tampering`: Proves that manually modifying a database record breaks the chain and is detected by the verification function (Validates SR-D2).
+
+
+Run: 
+```bash
+pytest tests/hospital/test_audit.py -v
+```
 
 Notes :
-- The dev /reset endpoint wipes the audit log. That's intentional for development. In production, audit logs would live in a separate, write-once store.
-- No periodic checkpoints/signing (SR-D2 second half). In production, you'd sign the chain head every N minutes with a key
-
+- The dev `/reset` endpoint wipes the audit log. That's intentional for development. In production, audit logs would live in a separate, write-once store.
+- Log chain verification is done using the dev routes. In production, this endpoint would be restricted to administrators or an external monitoring service.
+- Known Limitation (SR-D2): No periodic checkpoints/signing. In production, you would sign the chain head every N minutes with a key stored in an HSM and publish it to an external trust domain (WORM storage) to prevent truncation attacks.
 
 
 

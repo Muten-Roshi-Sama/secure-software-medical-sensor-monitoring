@@ -55,4 +55,7 @@ def dev_audit_verify():
     ok, message = verify_log_chain()
     return {"ok": ok, "message": message}
 
+
+    
+
 app.include_router(dev_router)
