@@ -2,7 +2,6 @@
 
 
 
-
 ### Architecture & Stack
 - Language: Python 3.11+
 - Hospital server: FastAPI
@@ -26,19 +25,23 @@
     ├── conftest.py          # Pytest fixtures (DB setup, client, auth headers)
     ├── test_database.py
     └── /routes
-        └── ...
+        ├── test_auth.py
+        ├── test_doctor.py
+        ├── test_patient.py
+        └── test_researcher.py
 
 /src
 ├── /attacker                # Scripts to demo negative security scenarios
-├── /doctor                  # CLI Client: Logs in and fetches patient data
-├── /researcher              # CLI Client.
+├── /doctor
+│   └── main.py              # CLI Client: Logs in and fetches patient data
+├── /researcher              # CLI Client: Fetches anonymized data
 ├── /sensor
 │   └── simulate_ingest.py   # Simulates the sensor encrypting and sending data
-├── /smartphone              # TODO : Emulates untrusted relay
+├── /smartphone              # (For teammate: Emulates untrusted relay)
 └── /hospital
     ├── main.py              # FastAPI entry point & Lifespan
     ├── database.py          # SQLite engine & seeding logic
-    ├── models.py            # SQLModel tables
+    ├── models.py            # SQLModel tables (Users, Sensors, Measurements...)
     ├── dependencies.py      # JWT validation & RoleChecker
     └── /routes
         ├── auth.py          # Login & Refresh tokens
@@ -67,10 +70,14 @@ pip install -r requirements.txt
 
 ### Start the Project
 ```bash
-# Start the hospital webserver
-uvicorn src.hospital.main:app --reload --port 8000
+# First time only: provision new private state outside Git
+python -m scripts.setup_demo
+# Start the hospital with its generated certificate and TLS 1.3
+python -m scripts.run hospital
 ```
-See all endpoints at `http://127.0.0.1:8000/docs`
+The hospital is at `https://127.0.0.1:8000`; clients must trust the generated public
+CA at `~/.secsoft/team9/public/ca.crt`. Do not disable certificate verification.
+The phone's local test page is at `http://127.0.0.1:8001/docs` after starting it.
 
 
 ### Pytest
@@ -78,37 +85,33 @@ See all endpoints at `http://127.0.0.1:8000/docs`
 # Run all tests
 pytest tests/ -v
 ```
-(Note: Running tests will completely reset the database).
 
 
+---
 
-
-.
 
 ## Hospital Server :
 
-### Database Model
+### Datbase Model
 Defined using SQLModel in `src/hospital/models.py`.
-Relational model: 
-- Patients own Sensors. 
-- Sensors generate Measurements. 
-- DoctorPatientLink enforces object-level access control (SR-C3). 
-- AnonymMeasurement enforces privacy for researchers (SR-C5).
+TODO : explain and justify choices.
 
 ### Dev routes 
-Manage the database using `/data/seed.json` (disabled in production via ENV) :
+Manage the database using /data/seed.json:
 ```bash
 curl -X POST http://127.0.0.1:8000/api/dev/seed
 curl -X POST http://127.0.0.1:8000/api/dev/delete
 curl -X POST http://127.0.0.1:8000/api/dev/reset
 
-# Pytest - test those dev routes
+# Pytest uses its own temporary database, never the working demo database.
 pytest tests/hospital/test_database.py -v
 ```
+Dev routes are disabled by default. Explicit trusted development requires
+`ENABLE_DEV_ENDPOINTS=1` and an `ENV` other than `production`. The provided runners
+always disable them. `/api/dev/delete` uses DELETE, not POST.
 
 
-
-### 1. Authentification
+### Authentification
 Use `bcrypt` for password hashing/salting and `pyjwt` for JWTs. 
 
 Flow :
@@ -128,7 +131,20 @@ pytest :
 pytest tests/hospital/routes/test_auth.py -v
 ```
 
-### 2. Doctor API
+### Audit logging
+goal is a tamper-evident hash chain: every entry contains H(prev_hash || entry_data), so if anyone modifies or deletes a record, the chain breaks and verification fails.
+
+Create a log of every action taken by any actor, its results and its parameters.
+
+In `/hospital/audit.py` we define reusable functions to write on the log table and verify the hashed chain's integrity.
+
+#### Usage in other files
+The pattern is: call `log_action(...)` inside the same with `Session(engine)` block, then commit. For denials, use `log_denial()` and then raise.
+
+
+
+
+### Doctor API
 Doctor can only access data for patients explicitly assigned to them in the database.
 
 pytest:
@@ -141,8 +157,10 @@ pytest:
 pytest tests/hospital/routes/test_doctor.py -v
 ```
 
-### 3. Researcher API
-Researchers can only access an anonymized dataset that contains no links to patient identities or specific sensors.
+### Researcher API
+Researchers can access a separate dataset without direct patient or sensor IDs.
+Timestamps are rounded to UTC days, but individual values remain visible; this
+does not establish anonymity against re-identification using other information.
 
 pytest:
 - `test_researcher_accesses_anonymized_data`: Positive scenario; a researcher successfully retrieves the anonymized dataset (Validates SR-C5).
@@ -153,7 +171,7 @@ pytest:
 pytest tests/hospital/routes/test_researcher.py -v
 ```
 
-### 4. Patient API
+### Patient API
 Patient API is minimal by design. It only allows patients to view their own medical measurements. 
 -> aka smartphone can consult its own metrics.
 
@@ -167,82 +185,39 @@ pytest tests/hospital/routes/test_patient.py -v
 ```
 
 
-### 5. TODO: Data Ingestion (Sensor Simulation)
-The smartphone relays opaque ciphertext. The hospital decrypts it using a shared AES-GCM key (SR-A1, SR-A2, SR-A3).
-
-Run the simulation (sends data to the running server):
+### Audit Logging
 
 
-### x. Doctor CLI (For Presentation)
-To demonstrate the live flow, you can run the interactive Doctor CLI:
+TODO :
+- Audit Logging (SR-D1, SR-D2)
+- Broader account and network rate limiting (SR-E1); the relay already has body,
+  response, deadline and concurrency limits.
+- Database rollback/deletion and user/assignment-table integrity.
 
-```bash
-python src/doctor/main.py
-```
-(Press Enter to use the default dr_smith credentials).
-
-
-
-### x. Audit Logging
-
-
-
-
----
----
-
-## TODO (Remaining)
-Requirements :
-- Audit Logging (SR-D1, SR-D2): Hash-chain logging for reads/writes.
-- Rate Limiting (SR-E1): Protect login endpoint from brute force.
-- Secure Transport (SR-A6): HTTPS / TLS configuration.
-- Attacker Scripts: Write /attacker/main.py to demo negative scenarios live.
-
-Presentation :
 - use /doctor, /researcher... to add a small script/UI to show the flow of each user for the presentation
 - use /attacker to add small scripts that try to break (can basically reuse pytests).
 
+- Dockerization
 
 
-Dockerization: 
-- Create Dockerfile and docker-compose.yml.
-
-
-
-
-
-
-
-
-
-
----
----
-
-## Report
-
-### Unreasonable requirements :
-- `HSM / KMS (SR-B1)`: In a production system, encryption keys would be stored in an HSM. In our PoC, they are securely loaded via environment variables.
+Unreasonable requirements :
+- `HSM / KMS (SR-B1)`: The PoC loads keys from provisioned private files outside Git. Stronger host isolation/key protection remains a deployment task.
 - `FIDO2/MFA (SR-C1)`: Our PoC uses passwords. In production, this would be extended with WebAuthn.
-- `WORM Storage (SR-D2)`: Our PoC uses a hash-chain in SQLite. In production, this would write to an immutable cloud storage bucket.
+- `WORM Storage (SR-D2)`: A tamper-evident audit chain and trusted external anchor are not implemented in this branch yet.
 
 
 ### Preventing Privilege Escalation (SR-C3, SR-C4)
 1. Cryptographic Integrity: If a user tries to modify the token to change their role, the cryptographic signature breaks. The server returns 401 Unauthorized before the request even reaches the route.
 
-2. RoleChecker Class: For routes requiring specific privileges (e.g., /api/doctor/patients), the RoleChecker dependency intercepts the request. It extracts the verified role from the token. If a patient sends their own valid JWT to a doctor's route, the RoleChecker sees "role": "patient", blocks the execution, and returns 403 Forbidden.
+2. RoleChecker Class: For routes requiring specific privileges (e.g., /api/doctor/patients), the RoleChecker dependency intercepts the request. It loads the authenticated user from the database and checks the role stored there. If a patient sends their own valid JWT to a doctor's route, the RoleChecker sees "role": "patient", blocks the execution, and returns 403 Forbidden.
 
 
 
 ---
 ### Dev changelog
 
-
-- V1.2 - Added Data Ingestion Endpoint (AES-GCM decryption) and Sensor simulation script. Added interactive Doctor CLI for presentation.
-- V1.1 - Added Researcher and Patient routes, including strict object-level access control and role isolation. Restructured test directories to mirror /src. Added conftest.py for shared test fixtures.
 - V1.0 - Core Hospital Backend complete. Implemented modular routing (/auth, /doctor), JWT access/refresh tokens, bcrypt password hashing, and Doctor RBAC with object-level authorization. Added dedicated Pytest suites for DB, Auth, and Doctor routes.
 
-.
 
 - V0.6 - Authentication and Role-Based Access Control (RBAC). Refactored API into `/routes` folder. Added `dependencies.py` for token validation and role checks.
 - V0.5 - Added dev endpoints (`/api/dev/seed`, `/delete`, `/reset`) for quick DB management. Protected them using environment variables (`ENV=production`).
@@ -256,11 +231,7 @@ Dockerization:
 
 
 
-
----
-.
-.
-
+### Original implementation plan (historical; use the quickstart above)
 
 1. Hospital Server
 - Set up FastAPI in src/hospital/main.py
@@ -280,7 +251,7 @@ Dockerization:
 
 - Sensor (src/sensor/sensor.py)
 - Write a script that generates fake medical data.
-- Encrypt it using AES-GCM (using a hardcoded shared key for now).
+- Encrypt it using AES-GCM with a separately provisioned random key per sensor.
 - Send it via HTTP POST to the Smartphone (simulating BLE).
 
 3. Hospital Ingestion (src/hospital/main.py)
@@ -301,9 +272,15 @@ Create simple Python CLI scripts that log in and request data.
 6. Upgrades & Docker
 - Add HTTPS (SSL)
 - Generate self-signed certificates using openssl (or mkcert).
-- Configure FastAPI/Uvicorn to run on HTTPS (simulating TLS 1.3).
+- Configure FastAPI/Uvicorn to run on HTTPS with TLS 1.3.
 - Dockerize : Create a Dockerfile for the Hospital, Phone, and Sensor.
 -Create docker-compose.yml so you can run docker-compose up and everything spins up on one network.
+
+
+
+
+
+
 
 
 
@@ -333,5 +310,8 @@ Grading Criteria
 
 ---
 ## License
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-*(Note: This is an academic Proof of Concept and not intended for production medical use).*
+.
+
+
+
+--- end

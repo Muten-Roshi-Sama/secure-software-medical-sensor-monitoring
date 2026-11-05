@@ -75,3 +75,18 @@ class AnonymMeasurement(SQLModel, table=True):
     # Same fix here
     recorded_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
+
+class AuditLog(SQLModel, table=True):
+    __tablename__ = "audit_log"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    timestamp: str = Field(index=True)             # ISO 8601 string, immutable
+    actor_id: Optional[int] = Field(default=None, foreign_key="users.id")
+    actor_username: str                            # non-null for failed logins too
+    action: str = Field(index=True)                # e.g. "login", "read_measurements"
+    resource_type: Optional[str] = None            # e.g. "patient", "measurement"
+    resource_id: Optional[int] = None
+    result: str                                    # "success" | "denied" | "failure"
+    details: Optional[str] = None
+    prev_hash: str
+    entry_hash: str = Field(unique=True)           # prevents duplicated/tampered entries
