@@ -26,23 +26,19 @@
     ├── conftest.py          # Pytest fixtures (DB setup, client, auth headers)
     ├── test_database.py
     └── /routes
-        ├── test_auth.py
-        ├── test_doctor.py
-        ├── test_patient.py
-        └── test_researcher.py
+        └── ...
 
 /src
 ├── /attacker                # Scripts to demo negative security scenarios
-├── /doctor
-│   └── main.py              # CLI Client: Logs in and fetches patient data
-├── /researcher              # CLI Client: Fetches anonymized data
+├── /doctor                  # CLI Client: Logs in and fetches patient data
+├── /researcher              # CLI Client.
 ├── /sensor
 │   └── simulate_ingest.py   # Simulates the sensor encrypting and sending data
-├── /smartphone              # (For teammate: Emulates untrusted relay)
+├── /smartphone              # TODO : Emulates untrusted relay
 └── /hospital
     ├── main.py              # FastAPI entry point & Lifespan
     ├── database.py          # SQLite engine & seeding logic
-    ├── models.py            # SQLModel tables (Users, Sensors, Measurements...)
+    ├── models.py            # SQLModel tables
     ├── dependencies.py      # JWT validation & RoleChecker
     └── /routes
         ├── auth.py          # Login & Refresh tokens
@@ -123,30 +119,35 @@ existing access permissions. Tests use a temporary database.
 The existing `hospital.db` is not changed.
 
 
----
 
+
+.
 
 ## Hospital Server :
 
-### Datbase Model
+### Database Model
 Defined using SQLModel in `src/hospital/models.py`.
-TODO : explain and justify choices.
+Relational model: 
+- Patients own Sensors. 
+- Sensors generate Measurements. 
+- DoctorPatientLink enforces object-level access control (SR-C3). 
+- AnonymMeasurement enforces privacy for researchers (SR-C5).
 
 ### Dev routes 
-Manage the database using /data/seed.json:
+Manage the database using `/data/seed.json` (disabled in production via ENV) :
 ```bash
 curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X POST https://localhost:8000/api/dev/seed
 curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X DELETE https://localhost:8000/api/dev/delete
 curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X POST https://localhost:8000/api/dev/reset
 
 # Pytest uses only the separate test database
+# Pytest - test those dev routes
 pytest tests/hospital/test_database.py -v
 ```
-(Note: Dev routes are disabled in production via environment variables!)
 
 
 
-### Authentification
+### 1. Authentification
 Use `bcrypt` for password hashing/salting and `pyjwt` for JWTs. 
 
 Flow :
@@ -166,7 +167,7 @@ pytest :
 pytest tests/hospital/routes/test_auth.py -v
 ```
 
-### Doctor API
+### 2. Doctor API
 Doctor can only access data for patients explicitly assigned to them in the database.
 
 pytest:
@@ -179,7 +180,7 @@ pytest:
 pytest tests/hospital/routes/test_doctor.py -v
 ```
 
-### Researcher API
+### 3. Researcher API
 Researchers can only access an anonymized dataset that contains no links to patient identities or specific sensors.
 
 pytest:
@@ -191,7 +192,7 @@ pytest:
 pytest tests/hospital/routes/test_researcher.py -v
 ```
 
-### Patient API
+### 4. Patient API
 Patient API is minimal by design. It only allows patients to view their own medical measurements. 
 -> aka smartphone can consult its own metrics.
 
@@ -205,7 +206,10 @@ pytest tests/hospital/routes/test_patient.py -v
 ```
 
 
-### Audit Logging
+### 5. TODO: Data Ingestion (Sensor Simulation)
+The smartphone relays opaque ciphertext. The hospital decrypts it using a shared AES-GCM key (SR-A1, SR-A2, SR-A3).
+
+Run the simulation (sends data to the running server):
 
 
 TODO :
@@ -213,14 +217,55 @@ TODO :
 - Rate Limiting (SR-E1)
 - Data Ingestion Endpoint (SR-A1, SR-A2, SR-A3)
 - Smartphone transport (SR-A6): separate smartphone branch
+### x. Doctor CLI (For Presentation)
+To demonstrate the live flow, you can run the interactive Doctor CLI:
 
+```bash
+python src/doctor/main.py
+```
+(Press Enter to use the default dr_smith credentials).
+
+
+
+### x. Audit Logging
+
+
+
+
+---
+---
+
+## TODO (Remaining)
+Requirements :
+- Audit Logging (SR-D1, SR-D2): Hash-chain logging for reads/writes.
+- Rate Limiting (SR-E1): Protect login endpoint from brute force.
+- Secure Transport (SR-A6): HTTPS / TLS configuration.
+- Attacker Scripts: Write /attacker/main.py to demo negative scenarios live.
+
+Presentation :
 - use /doctor, /researcher... to add a small script/UI to show the flow of each user for the presentation
 - use /attacker to add small scripts that try to break (can basically reuse pytests).
 
-- Dockerization
 
 
-Unreasonable requirements :
+Dockerization: 
+- Create Dockerfile and docker-compose.yml.
+
+
+
+
+
+
+
+
+
+
+---
+---
+
+## Report
+
+### Unreasonable requirements :
 - `HSM / KMS (SR-B1)`: In a production system, encryption keys would be stored in an HSM. In our PoC, they are securely loaded via environment variables.
 - `FIDO2/MFA (SR-C1)`: Our PoC uses passwords. In production, this would be extended with WebAuthn.
 - `WORM Storage (SR-D2)`: Our PoC uses a hash-chain in SQLite. In production, this would write to an immutable cloud storage bucket.
@@ -236,8 +281,12 @@ Unreasonable requirements :
 ---
 ### Dev changelog
 
+
+- V1.2 - Added Data Ingestion Endpoint (AES-GCM decryption) and Sensor simulation script. Added interactive Doctor CLI for presentation.
+- V1.1 - Added Researcher and Patient routes, including strict object-level access control and role isolation. Restructured test directories to mirror /src. Added conftest.py for shared test fixtures.
 - V1.0 - Core Hospital Backend complete. Implemented modular routing (/auth, /doctor), JWT access/refresh tokens, bcrypt password hashing, and Doctor RBAC with object-level authorization. Added dedicated Pytest suites for DB, Auth, and Doctor routes.
 
+.
 
 - V0.6 - Authentication and Role-Based Access Control (RBAC). Refactored API into `/routes` folder. Added `dependencies.py` for token validation and role checks.
 - V0.5 - Added dev endpoints (`/api/dev/seed`, `/delete`, `/reset`) for quick DB management. Protected them using environment variables (`ENV=production`).
@@ -249,6 +298,12 @@ Unreasonable requirements :
 
 
 
+
+
+
+---
+.
+.
 
 
 1. Hospital Server
@@ -297,12 +352,6 @@ Create simple Python CLI scripts that log in and request data.
 
 
 
-
-
-
-
-
-
 ---
 ### Project Guidelines : 
 - Teams: max 4 students 
@@ -332,3 +381,5 @@ Grading Criteria
 
 
 --- end
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+*(Note: This is an academic Proof of Concept and not intended for production medical use).*

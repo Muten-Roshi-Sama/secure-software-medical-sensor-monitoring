@@ -74,3 +74,4 @@ class AnonymMeasurement(SQLModel, table=True):
     value: str
     # Same fix here
     recorded_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
