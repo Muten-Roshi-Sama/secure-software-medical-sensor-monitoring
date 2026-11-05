@@ -70,33 +70,41 @@ pip install -r requirements.txt
 
 
 ### Start the Project
-Create a local certificate for `localhost` once. From the repository root in
-PowerShell, using the OpenSSL included with Git for Windows:
-```powershell
-if (Test-Path .tls) { throw "The .tls directory already exists; keep the existing keys." }
-New-Item -ItemType Directory .tls | Out-Null
-& "C:\Program Files\Git\usr\bin\openssl.exe" req -x509 -newkey rsa:2048 -sha256 -nodes -days 30 -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost" -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=serverAuth" -keyout .tls/hospital.key -out .tls/hospital.crt
+From the repository root, with the virtualenv activated (Windows, macOS or Linux):
+```bash
+python -m src.hospital.generate_demo_certs
 ```
-The `.tls/` directory and private-key file types are ignored by Git.
+This creates an internal demo CA (7 days), a server certificate for `localhost`,
+and doctor/researcher client certificates (24 hours each) in `.tls/mtls/`.
+It refuses an existing output directory and never overwrites keys. To renew,
+pass a new directory, e.g. `.tls/mtls-next`, and adjust the server paths and the
+doctor client's `HOSPITAL_TLS_DIR` environment variable to match.
+The `.tls/` directory and private-key file types are ignored by Git. Give each
+client only its own certificate/key and `ca.crt`; keep `ca.key` with the issuer.
 
 ```bash
-# Start the existing hospital app with Uvicorn's built-in TLS support
-python -m uvicorn src.hospital.main:app --host 127.0.0.1 --port 8000 --ssl-keyfile .tls/hospital.key --ssl-certfile .tls/hospital.crt
+# Start the existing app with mandatory client certificate verification
+python -m uvicorn src.hospital.main:app --host 127.0.0.1 --port 8000 --ssl-keyfile .tls/mtls/hospital.key --ssl-certfile .tls/mtls/hospital.crt --ssl-ca-certs .tls/mtls/ca.crt --ssl-cert-reqs 2
 ```
-The API is now at `https://localhost:8000`; use `localhost`, which is the
-certificate's hostname. The self-signed certificate must be explicitly trusted
-by the client. In a second PowerShell terminal, with the virtualenv activated:
+Here `2` means `ssl.CERT_REQUIRED`: Uvicorn rejects connections without a valid
+client certificate from this CA. Use this complete start command; omitting its
+TLS options does not enable mTLS. The API is at `https://localhost:8000`.
+In a second terminal, with the virtualenv activated:
 
-```powershell
-$env:REQUESTS_CA_BUNDLE = (Resolve-Path .tls/hospital.crt).Path
+```bash
 python -m src.doctor.main
 ```
 
-On bash, use `export REQUESTS_CA_BUNDLE="$PWD/.tls/hospital.crt"` instead.
-Requests keeps certificate and hostname verification enabled. Only the public
-certificate is given to clients; the private key stays on the server.
-`src/researcher/main.py` is currently empty; the existing researcher API is also
-served over HTTPS. SQLite remains a local file and needs no TLS.
+The doctor client presents its client certificate and verifies the server's CA
+and hostname. It still logs in with username/password; the JWT and existing
+roles/patient assignments control access. A client certificate grants no user role.
+`src/researcher/main.py` is empty; tests use an HTTPS client for its existing route.
+SQLite remains local and needs no TLS.
+
+This covers local mTLS checks for the portal/client transport part of SR-A7,
+not full SR-A7 compliance or network segmentation. Production CA management,
+automated renewal/revocation and deployment verification are not implemented.
+SR-A6 belongs to the separate smartphone branch and is not integrated here.
 
 
 ### Pytest
@@ -105,8 +113,9 @@ served over HTTPS. SQLite remains a local file and needs no TLS.
 pytest tests/ -v
 ```
 Tests use a separate in-memory SQLite database and do not reset `hospital.db`.
-The TLS tests use temporary certificates and a real HTTPS server to check the
-doctor client, researcher endpoint, untrusted certificates and hostname mismatch.
+The TLS tests reuse the demo generator with temporary certificates and real mTLS
+connections: doctor/researcher access, missing/untrusted client certificates,
+untrusted server certificates, hostname mismatch, login and existing permissions.
 
 
 ---
@@ -121,9 +130,9 @@ TODO : explain and justify choices.
 ### Dev routes 
 Manage the database using /data/seed.json:
 ```bash
-curl --cacert .tls/hospital.crt -X POST https://localhost:8000/api/dev/seed
-curl --cacert .tls/hospital.crt -X DELETE https://localhost:8000/api/dev/delete
-curl --cacert .tls/hospital.crt -X POST https://localhost:8000/api/dev/reset
+curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X POST https://localhost:8000/api/dev/seed
+curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X DELETE https://localhost:8000/api/dev/delete
+curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X POST https://localhost:8000/api/dev/reset
 
 # Pytest uses only the separate test database
 pytest tests/hospital/test_database.py -v
@@ -198,6 +207,7 @@ TODO :
 - Audit Logging (SR-D1, SR-D2)
 - Rate Limiting (SR-E1)
 - Data Ingestion Endpoint (SR-A1, SR-A2, SR-A3)
+- Smartphone transport (SR-A6): separate smartphone branch
 
 - use /doctor, /researcher... to add a small script/UI to show the flow of each user for the presentation
 - use /attacker to add small scripts that try to break (can basically reuse pytests).
@@ -273,9 +283,8 @@ Create simple Python CLI scripts that log in and request data.
 - Write a script that tampers with the database log directly.
 
 6. Upgrades & Docker
-- Add HTTPS (SSL)
-- Generate self-signed certificates using openssl (or mkcert).
-- Configure FastAPI/Uvicorn to run on HTTPS (simulating TLS 1.3).
+- Hospital portal/client mTLS (SR-A7): see the local setup above.
+- Smartphone transport (SR-A6) remains separate.
 - Dockerize : Create a Dockerfile for the Hospital, Phone, and Sensor.
 -Create docker-compose.yml so you can run docker-compose up and everything spins up on one network.
 
