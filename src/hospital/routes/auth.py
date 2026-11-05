@@ -5,6 +5,7 @@ import bcrypt
 import jwt
 from ..database import engine
 from ..models import User
+from ..audit import log_action
 from ..dependencies import create_access_token, create_refresh_token, SECRET_KEY, ALGORITHM
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])

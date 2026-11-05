@@ -22,6 +22,15 @@ def create_refresh_token(user_id: int):
     expire = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
     return jwt.encode({"user_id": user_id, "type": "refresh", "exp": expire}, SECRET_KEY, algorithm=ALGORITHM)
 
+
+
+def _log_bad_token(reason: str):
+    with Session(engine) as session:
+        log_action(session, actor=None, actor_username="unknown",
+                    action="authenticate", result="failure", details=reason)
+        session.commit()
+
+
 def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
     token = credentials.credentials
     try:
@@ -36,16 +45,14 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
     except jwt.InvalidTokenError:
         _log_bad_token("invalid signature")
         raise HTTPException(status_code=401, detail="Invalid token")
-    # ... rest unchanged
-
-def _log_bad_token(reason: str):
-    from .database import engine
-    from sqlmodel import Session
-    from .audit import log_action
+    
     with Session(engine) as session:
-        log_action(session, actor=None, actor_username="unknown",
-                    action="authenticate", result="failure", details=reason)
-        session.commit()
+        user = session.get(User, user_id)
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        return user
+
+
 
 # Custom dependency to check roles
 class RoleChecker:

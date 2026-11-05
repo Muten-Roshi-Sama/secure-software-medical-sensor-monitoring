@@ -1,9 +1,17 @@
 # tests/hospital/test_audit.py
 from sqlmodel import Session, select
-from tests.hospital.conftest import DOCTOR_SMITH, DOCTOR_HOUSE, client
+from tests.hospital.conftest import (
+    DOCTOR_SMITH, 
+    DOCTOR_HOUSE, 
+    PATIENT_JOHN, 
+    RESEARCHER_ALICE, 
+    client
+)
 from src.hospital.database import engine
 from src.hospital.models import AuditLog
-from src.hospital.audit import verify_log_chain
+from src.hospital.audit import verify_log_chain, log_action
+
+
 
 def test_login_writes_audit_entry():
     client.post("/api/auth/login", json=DOCTOR_SMITH)
