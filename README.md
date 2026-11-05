@@ -70,11 +70,41 @@ pip install -r requirements.txt
 
 
 ### Start the Project
+From the repository root, with the virtualenv activated (Windows, macOS or Linux):
 ```bash
-# Start the hospital webserver
-uvicorn src.hospital.main:app --reload --port 8000
+python -m src.hospital.generate_demo_certs
 ```
-See all endpoints at `http://127.0.0.1:8000/docs`
+This creates an internal demo CA (7 days), a server certificate for `localhost`,
+and doctor/researcher client certificates (24 hours each) in `.tls/mtls/`.
+It refuses an existing output directory and never overwrites keys. To renew,
+pass a new directory, e.g. `.tls/mtls-next`, and adjust the server paths and the
+doctor client's `HOSPITAL_TLS_DIR` environment variable to match.
+The `.tls/` directory and private-key file types are ignored by Git. Give each
+client only its own certificate/key and `ca.crt`; keep `ca.key` with the issuer.
+
+```bash
+# Start the existing app with mandatory client certificate verification
+python -m uvicorn src.hospital.main:app --host 127.0.0.1 --port 8000 --ssl-keyfile .tls/mtls/hospital.key --ssl-certfile .tls/mtls/hospital.crt --ssl-ca-certs .tls/mtls/ca.crt --ssl-cert-reqs 2
+```
+Here `2` means `ssl.CERT_REQUIRED`: Uvicorn rejects connections without a valid
+client certificate from this CA. Use this complete start command; omitting its
+TLS options does not enable mTLS. The API is at `https://localhost:8000`.
+In a second terminal, with the virtualenv activated:
+
+```bash
+python -m src.doctor.main
+```
+
+The doctor client presents its client certificate and verifies the server's CA
+and hostname. It still logs in with username/password; the JWT and existing
+roles/patient assignments control access. A client certificate grants no user role.
+`src/researcher/main.py` is empty; tests use an HTTPS client for its existing route.
+SQLite remains local and needs no TLS.
+
+This covers local mTLS checks for the portal/client transport part of SR-A7,
+not full SR-A7 compliance or network segmentation. Production CA management,
+automated renewal/revocation and deployment verification are not implemented.
+SR-A6 belongs to the separate smartphone branch and is not integrated here.
 
 
 ### Pytest
@@ -82,6 +112,10 @@ See all endpoints at `http://127.0.0.1:8000/docs`
 # Run all tests
 pytest tests/ -v
 ```
+Tests use a separate in-memory SQLite database and do not reset `hospital.db`.
+The TLS tests reuse the demo generator with temporary certificates and real mTLS
+connections: doctor/researcher access, missing/untrusted client certificates,
+untrusted server certificates, hostname mismatch, login and existing permissions.
 
 
 ---
@@ -96,11 +130,11 @@ TODO : explain and justify choices.
 ### Dev routes 
 Manage the database using /data/seed.json:
 ```bash
-curl -X POST http://127.0.0.1:8000/api/dev/seed
-curl -X POST http://127.0.0.1:8000/api/dev/delete
-curl -X POST http://127.0.0.1:8000/api/dev/reset
+curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X POST https://localhost:8000/api/dev/seed
+curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X DELETE https://localhost:8000/api/dev/delete
+curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X POST https://localhost:8000/api/dev/reset
 
-# Pytest - (this will completely reset the db !)
+# Pytest uses only the separate test database
 pytest tests/hospital/test_database.py -v
 ```
 (Note: Dev routes are disabled in production via environment variables!)
@@ -173,7 +207,7 @@ TODO :
 - Audit Logging (SR-D1, SR-D2)
 - Rate Limiting (SR-E1)
 - Data Ingestion Endpoint (SR-A1, SR-A2, SR-A3)
-- Secure Transport (HTTPS / TLS) (SR-A6)
+- Smartphone transport (SR-A6): separate smartphone branch
 
 - use /doctor, /researcher... to add a small script/UI to show the flow of each user for the presentation
 - use /attacker to add small scripts that try to break (can basically reuse pytests).
@@ -249,9 +283,8 @@ Create simple Python CLI scripts that log in and request data.
 - Write a script that tampers with the database log directly.
 
 6. Upgrades & Docker
-- Add HTTPS (SSL)
-- Generate self-signed certificates using openssl (or mkcert).
-- Configure FastAPI/Uvicorn to run on HTTPS (simulating TLS 1.3).
+- Hospital portal/client mTLS (SR-A7): see the local setup above.
+- Smartphone transport (SR-A6) remains separate.
 - Dockerize : Create a Dockerfile for the Hospital, Phone, and Sensor.
 -Create docker-compose.yml so you can run docker-compose up and everything spins up on one network.
 

@@ -1,4 +1,10 @@
 venv/
+.venv/
+.runtime/
+.tls/
+*.key
+*.pem
+*.p12
 __pycache__/
 .pytest_cache/
 
