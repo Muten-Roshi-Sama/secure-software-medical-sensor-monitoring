@@ -1,5 +1,17 @@
 # Verification of the supplied integration
 
+Latest rerun: **5 November 2026**, Windows / Python 3.11.2, source commit
+`ef23b1c`. `python -m pytest tests -q`: **165 passed, 1 warning in 25.91 s**,
+exit 0. `python -m scripts.demo_security`: **27/27 live checks passed**, exit 0
+outside the execution sandbox. The initial sandbox attempt passed 25 checks but
+failed during Windows process restart/cleanup (exit 1); its remaining owned
+processes and temporary directory were subsequently cleaned up. No code change
+was required. All 36 applicable locked dependencies already matched the venv,
+and `pip check` passed. See [PROJECT-STATUS.md](PROJECT-STATUS.md) for the current
+GitLab comparison, requirement assessment and remaining group work.
+
+## Historical baseline
+
 Date: 1 November 2026. Execution environment: Linux, Python 3.12.14. Dependency
 versions are recorded in `requirements-lock.txt`; their declared Python version
 requirements also accept the user's Python 3.11.2. This is not a claim that the

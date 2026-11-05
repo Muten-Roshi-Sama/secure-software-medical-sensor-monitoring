@@ -1,5 +1,10 @@
 # Secure Software Project : Remote Patient Monitoring System.
 
+Current group review: [project status, 5 November 2026](docs/PROJECT-STATUS.md).
+The complete suite passed again (165 tests), and the disposable security demo
+passed all 27 live checks. The status report distinguishes tested functionality
+from the audit, database-integrity, key-management and deployment work still open.
+
 ## Smartphone / BLE integration — 1 November 2026
 
 The sensor, untrusted phone relay and hospital `/ingest` are now connected.
@@ -179,7 +184,9 @@ pytest tests/hospital/routes/test_doctor.py -v
 ```
 
 ### Researcher API
-Researchers can only access an anonymized dataset that contains no links to patient identities or specific sensors.
+Researchers can access a separate dataset without direct patient or sensor IDs.
+Timestamps are rounded to UTC days, but individual values remain visible; this
+does not establish anonymity against re-identification using other information.
 
 pytest:
 - `test_researcher_accesses_anonymized_data`: Positive scenario; a researcher successfully retrieves the anonymized dataset (Validates SR-C5).
