@@ -47,4 +47,12 @@ def dev_reset_database():
     seed_db()
     return {"message": "Database reset (dropped and re-seeded)."}
 
+
+# Log chain verification
+from .audit import verify_log_chain
+@dev_router.get("/audit/verify")
+def dev_audit_verify():
+    ok, message = verify_log_chain()
+    return {"ok": ok, "message": message}
+
 app.include_router(dev_router)

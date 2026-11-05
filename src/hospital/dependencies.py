@@ -5,6 +5,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlmodel import Session, select
 from .database import engine
 from .models import User
+from .audit import log_denial 
 
 SECRET_KEY = "super_secret_poc_key_do_not_use_in_prod"
 ALGORITHM = "HS256"
@@ -25,20 +26,26 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
     token = credentials.credentials
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        # Security check: Ensure this is an ACCESS token, not a REFRESH token
         if payload.get("type") != "access":
+            _log_bad_token("wrong type")
             raise HTTPException(status_code=401, detail="Invalid token type")
         user_id = payload.get("user_id")
     except jwt.ExpiredSignatureError:
+        _log_bad_token("expired")
         raise HTTPException(status_code=401, detail="Token expired")
     except jwt.InvalidTokenError:
+        _log_bad_token("invalid signature")
         raise HTTPException(status_code=401, detail="Invalid token")
+    # ... rest unchanged
 
+def _log_bad_token(reason: str):
+    from .database import engine
+    from sqlmodel import Session
+    from .audit import log_action
     with Session(engine) as session:
-        user = session.get(User, user_id)
-        if not user:
-            raise HTTPException(status_code=401, detail="User not found")
-        return user
+        log_action(session, actor=None, actor_username="unknown",
+                    action="authenticate", result="failure", details=reason)
+        session.commit()
 
 # Custom dependency to check roles
 class RoleChecker:
@@ -47,5 +54,11 @@ class RoleChecker:
 
     def __call__(self, user: User = Depends(get_current_user)):
         if user.role not in self.allowed_roles:
+            # Log BEFORE raising — this survives the HTTPException
+            log_denial(
+                user,
+                action="role_check",
+                details=f"required={self.allowed_roles}, actual={user.role}",
+            )
             raise HTTPException(status_code=403, detail="Operation not permitted for this role")
         return user

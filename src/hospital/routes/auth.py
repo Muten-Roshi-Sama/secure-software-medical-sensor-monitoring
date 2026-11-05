@@ -20,9 +20,21 @@ class RefreshRequest(BaseModel):
 def login(request: LoginRequest):
     with Session(engine) as session:
         user = session.exec(select(User).where(User.username == request.username)).first()
+
+        # Check permissions
         if not user or not bcrypt.checkpw(request.password.encode(), user.password_hash.encode()):
+
+            # 1. Log failed login (user exists or not)
+            log_action(session, actor=None, actor_username=request.username,
+                        action="login", result="failure",
+                        details="invalid credentials")
+            session.commit()
             raise HTTPException(status_code=401, detail="Invalid credentials")
-        
+
+        # 2. Log success
+        log_action(session, actor=user, action="login", result="success")
+        session.commit()
+
         return {
             "access_token": create_access_token(user.id, user.role),
             "refresh_token": create_refresh_token(user.id),
@@ -36,13 +48,13 @@ def refresh_token(request: RefreshRequest):
         payload = jwt.decode(request.refresh_token, SECRET_KEY, algorithms=[ALGORITHM])
         if payload.get("type") != "refresh":
             raise HTTPException(status_code=401, detail="Invalid token type")
-        
         user_id = payload.get("user_id")
         with Session(engine) as session:
             user = session.get(User, user_id)
             if not user:
                 raise HTTPException(status_code=401, detail="User not found")
-            
+            log_action(session, actor=user, action="token_refresh", result="success")
+            session.commit()
             return {"access_token": create_access_token(user.id, user.role), "token_type": "bearer"}
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Refresh token expired")

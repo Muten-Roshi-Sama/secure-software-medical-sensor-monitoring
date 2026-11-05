@@ -23,6 +23,10 @@ def setup_database():
     
     # Add dummy data for testing
     with Session(engine) as session:
+        # 0. Clear audit log table
+        for log in session.exec(select(AuditLog)).all():
+            session.delete(log)
+
         # 1. Seed raw measurement for Doctor/Patient tests
         sensor = session.exec(select(Sensor).where(Sensor.sensor_uuid == "sensor-abc-123")).first()
         if sensor:

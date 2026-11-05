@@ -70,15 +70,10 @@ pip install -r requirements.txt
 
 ### Start the Project
 ```bash
-# First time only: provision new private state outside Git
-python -m scripts.setup_demo
-# Start the hospital with its generated certificate and TLS 1.3
-python -m scripts.run hospital
+# Start the hospital webserver
+uvicorn src.hospital.main:app --reload --port 8000
 ```
-The hospital is at `https://127.0.0.1:8000`; clients must trust the generated public
-CA at `~/.secsoft/team9/public/ca.crt`. Do not disable certificate verification.
-The phone's local test page is at `http://127.0.0.1:8001/docs` after starting it.
-
+See all endpoints at `http://127.0.0.1:8000/docs`
 
 ### Pytest
 ```bash
@@ -140,6 +135,17 @@ In `/hospital/audit.py` we define reusable functions to write on the log table a
 
 #### Usage in other files
 The pattern is: call `log_action(...)` inside the same with `Session(engine)` block, then commit. For denials, use `log_denial()` and then raise.
+
+Use `log_action` for all actions, `log_denial` requires an authenticated user.
+
+pytest :
+- 
+
+
+
+Notes :
+- The dev /reset endpoint wipes the audit log. That's intentional for development. In production, audit logs would live in a separate, write-once store.
+- No periodic checkpoints/signing (SR-D2 second half). In production, you'd sign the chain head every N minutes with a key
 
 
 
