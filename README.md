@@ -70,11 +70,33 @@ pip install -r requirements.txt
 
 
 ### Start the Project
-```bash
-# Start the hospital webserver
-uvicorn src.hospital.main:app --reload --port 8000
+Create a local certificate for `localhost` once. From the repository root in
+PowerShell, using the OpenSSL included with Git for Windows:
+```powershell
+if (Test-Path .tls) { throw "The .tls directory already exists; keep the existing keys." }
+New-Item -ItemType Directory .tls | Out-Null
+& "C:\Program Files\Git\usr\bin\openssl.exe" req -x509 -newkey rsa:2048 -sha256 -nodes -days 30 -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost" -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=serverAuth" -keyout .tls/hospital.key -out .tls/hospital.crt
 ```
-See all endpoints at `http://127.0.0.1:8000/docs`
+The `.tls/` directory and private-key file types are ignored by Git.
+
+```bash
+# Start the existing hospital app with Uvicorn's built-in TLS support
+python -m uvicorn src.hospital.main:app --host 127.0.0.1 --port 8000 --ssl-keyfile .tls/hospital.key --ssl-certfile .tls/hospital.crt
+```
+The API is now at `https://localhost:8000`; use `localhost`, which is the
+certificate's hostname. The self-signed certificate must be explicitly trusted
+by the client. In a second PowerShell terminal, with the virtualenv activated:
+
+```powershell
+$env:REQUESTS_CA_BUNDLE = (Resolve-Path .tls/hospital.crt).Path
+python -m src.doctor.main
+```
+
+On bash, use `export REQUESTS_CA_BUNDLE="$PWD/.tls/hospital.crt"` instead.
+Requests keeps certificate and hostname verification enabled. Only the public
+certificate is given to clients; the private key stays on the server.
+`src/researcher/main.py` is currently empty; the existing researcher API is also
+served over HTTPS. SQLite remains a local file and needs no TLS.
 
 
 ### Pytest
@@ -82,6 +104,9 @@ See all endpoints at `http://127.0.0.1:8000/docs`
 # Run all tests
 pytest tests/ -v
 ```
+Tests use a separate in-memory SQLite database and do not reset `hospital.db`.
+The TLS tests use temporary certificates and a real HTTPS server to check the
+doctor client, researcher endpoint, untrusted certificates and hostname mismatch.
 
 
 ---
@@ -96,11 +121,11 @@ TODO : explain and justify choices.
 ### Dev routes 
 Manage the database using /data/seed.json:
 ```bash
-curl -X POST http://127.0.0.1:8000/api/dev/seed
-curl -X POST http://127.0.0.1:8000/api/dev/delete
-curl -X POST http://127.0.0.1:8000/api/dev/reset
+curl --cacert .tls/hospital.crt -X POST https://localhost:8000/api/dev/seed
+curl --cacert .tls/hospital.crt -X DELETE https://localhost:8000/api/dev/delete
+curl --cacert .tls/hospital.crt -X POST https://localhost:8000/api/dev/reset
 
-# Pytest - (this will completely reset the db !)
+# Pytest uses only the separate test database
 pytest tests/hospital/test_database.py -v
 ```
 (Note: Dev routes are disabled in production via environment variables!)
@@ -173,7 +198,6 @@ TODO :
 - Audit Logging (SR-D1, SR-D2)
 - Rate Limiting (SR-E1)
 - Data Ingestion Endpoint (SR-A1, SR-A2, SR-A3)
-- Secure Transport (HTTPS / TLS) (SR-A6)
 
 - use /doctor, /researcher... to add a small script/UI to show the flow of each user for the presentation
 - use /attacker to add small scripts that try to break (can basically reuse pytests).
