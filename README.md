@@ -70,6 +70,10 @@ pip install -r requirements.txt
 
 
 ### Start the Project
+Hospital and clients use mutual TLS (mTLS). Both sides verify certificates.
+Login and role checks remain required. A small Python script generates local
+demo certificates. Private keys are excluded from Git.
+
 From the repository root, with the virtualenv activated (Windows, macOS or Linux):
 ```bash
 python -m src.hospital.generate_demo_certs
@@ -112,10 +116,11 @@ SR-A6 belongs to the separate smartphone branch and is not integrated here.
 # Run all tests
 pytest tests/ -v
 ```
-Tests use a separate in-memory SQLite database and do not reset `hospital.db`.
-The TLS tests reuse the demo generator with temporary certificates and real mTLS
-connections: doctor/researcher access, missing/untrusted client certificates,
-untrusted server certificates, hostname mismatch, login and existing permissions.
+The existing file `tests/hospital/test_tls.py` uses real TLS connections.
+The tests verify trusted connections, rejection of missing or untrusted client
+certificates, rejection of untrusted servers and incorrect hostnames, and
+existing access permissions. Tests use a temporary database.
+The existing `hospital.db` is not changed.
 
 
 ---
