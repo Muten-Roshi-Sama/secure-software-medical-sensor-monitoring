@@ -5,6 +5,7 @@ reprovision a new key/identity after state loss or suspected compromise.
 """
 
 import asyncio
+from contextlib import closing
 import os
 from pathlib import Path
 import sqlite3
@@ -55,31 +56,27 @@ def initialize_sensor(state_path: Path, sensor_id: str, sensor_type: str, key: b
     except OSError:
         raise SensorStateError("Cannot create private sensor state.") from None
 
-    connection = None
     try:
-        connection = sqlite3.connect(state_path, isolation_level=None)
-        connection.execute("PRAGMA synchronous=FULL")
-        connection.execute("BEGIN IMMEDIATE")
-        connection.execute(
-            """CREATE TABLE sensor_state (
-                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                sensor_id TEXT NOT NULL,
-                sensor_type TEXT NOT NULL,
-                key BLOB NOT NULL CHECK (length(key) = 32),
-                counter INTEGER NOT NULL CHECK (counter >= 0 AND counter <= 9223372036854775807)
-            )"""
-        )
-        connection.execute(
-            "INSERT INTO sensor_state VALUES (1, ?, ?, ?, 0)",
-            (sensor_id, sensor_type, key),
-        )
-        connection.commit()
+        with closing(sqlite3.connect(state_path, isolation_level=None)) as connection:
+            connection.execute("PRAGMA synchronous=FULL")
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """CREATE TABLE sensor_state (
+                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                    sensor_id TEXT NOT NULL,
+                    sensor_type TEXT NOT NULL,
+                    key BLOB NOT NULL CHECK (length(key) = 32),
+                    counter INTEGER NOT NULL CHECK (counter >= 0 AND counter <= 9223372036854775807)
+                )"""
+            )
+            connection.execute(
+                "INSERT INTO sensor_state VALUES (1, ?, ?, ?, 0)",
+                (sensor_id, sensor_type, key),
+            )
+            connection.commit()
     except sqlite3.Error:
         # Leave a partial file closed rather than silently reusing/resetting state.
         raise SensorStateError("Sensor provisioning failed; this state must not be used.") from None
-    finally:
-        if connection is not None:
-            connection.close()
 
 
 def _open_state(state_path: Path) -> sqlite3.Connection:
@@ -103,38 +100,31 @@ def _read_state(connection: sqlite3.Connection) -> tuple[str, str, bytes, int]:
 
 def sensor_info(state_path: Path) -> tuple[str, str, int]:
     """Return non-secret metadata for the CLI; do not return the key."""
-    connection = None
     try:
-        connection = _open_state(state_path)
-        sensor_id, sensor_type, _, counter = _read_state(connection)
-        return sensor_id, sensor_type, counter
+        with closing(_open_state(state_path)) as connection:
+            sensor_id, sensor_type, _, counter = _read_state(connection)
+            return sensor_id, sensor_type, counter
     except (sqlite3.Error, OSError, ValidationError, ValueError):
         raise SensorStateError("Sensor state is missing, invalid or inaccessible; run setup for a new demo.") from None
-    finally:
-        if connection is not None:
-            connection.close()
 
 
 def _build_packet_with_key(state_path: Path, payload: MeasurementPayload) -> tuple[Envelope, bytes]:
+    """Commit a fresh counter before encrypting; closing also runs on errors."""
     payload = MeasurementPayload.model_validate(payload)
-    connection = None
     try:
-        connection = _open_state(state_path)
-        connection.execute("PRAGMA synchronous=FULL")
-        connection.execute("BEGIN IMMEDIATE")
-        sensor_id, sensor_type, key, previous_counter = _read_state(connection)
-        if payload.sensor_type != sensor_type:
-            raise SensorStateError("Measurement type does not match the provisioned sensor.")
-        if previous_counter == MAX_COUNTER:
-            raise SensorStateError("Sensor counter exhausted; reprovision with a new key.")
-        counter = previous_counter + 1
-        connection.execute("UPDATE sensor_state SET counter = ? WHERE singleton = 1", (counter,))
-        connection.commit()
+        with closing(_open_state(state_path)) as connection:
+            connection.execute("PRAGMA synchronous=FULL")
+            connection.execute("BEGIN IMMEDIATE")
+            sensor_id, sensor_type, key, previous_counter = _read_state(connection)
+            if payload.sensor_type != sensor_type:
+                raise SensorStateError("Measurement type does not match the provisioned sensor.")
+            if previous_counter == MAX_COUNTER:
+                raise SensorStateError("Sensor counter exhausted; reprovision with a new key.")
+            counter = previous_counter + 1
+            connection.execute("UPDATE sensor_state SET counter = ? WHERE singleton = 1", (counter,))
+            connection.commit()
     except (sqlite3.Error, OSError, ValidationError, ValueError):
         raise SensorStateError("Sensor state is missing, invalid or inaccessible; no counter was reset.") from None
-    finally:
-        if connection is not None:
-            connection.close()
 
     # The counter remains consumed after a crash, encryption error or network error.
     return encrypt_measurement(key, sensor_id, counter, payload), key

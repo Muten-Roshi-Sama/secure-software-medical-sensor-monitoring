@@ -66,6 +66,31 @@ async def _read_bounded_response(response: httpx.Response) -> bytes:
     return bytes(result)
 
 
+async def _forward_to_hospital(client: httpx.AsyncClient, destination: str, message: Envelope) -> Receipt:
+    """Forward one envelope and check the reply; the sensor checks its MAC."""
+    try:
+        # A total deadline also stops a peer that keeps sending tiny chunks.
+        with anyio.fail_after(10.0):
+            async with client.stream("POST", destination, json=message.model_dump()) as response:
+                if response.status_code in REJECTION_STATUSES:
+                    raise HTTPException(response.status_code, "Hospital rejected the message.")
+                if not 200 <= response.status_code < 300:
+                    raise HTTPException(502, "Hospital returned an unexpected response.")
+                raw = await _read_bounded_response(response)
+                try:
+                    receipt = Receipt.model_validate_json(raw)
+                except ValidationError:
+                    raise HTTPException(502, "Hospital returned an invalid receipt.") from None
+                # Only the sensor has the secret required to verify the MAC.
+                if receipt.sensor_id != message.sensor_id or receipt.counter != message.counter:
+                    raise HTTPException(502, "Hospital returned an invalid receipt.")
+                return receipt
+    except (httpx.TimeoutException, TimeoutError):
+        raise HTTPException(504, "Hospital did not respond in time.") from None
+    except httpx.RequestError:
+        raise HTTPException(502, "Hospital is not reachable.") from None
+
+
 def create_app(
     *,
     hospital_url: str | None = None,
@@ -120,6 +145,7 @@ def create_app(
 
     @application.post("/receive_ble_data", response_model=Receipt)
     async def receive_ble_data(message: Envelope, request: Request):
+        """Admit one request, forward it, and always release its capacity slot."""
         client = getattr(request.app.state, "hospital_client", None)
         if client is None:
             raise HTTPException(503, "Smartphone relay is not ready.")
@@ -129,27 +155,7 @@ def create_app(
         except anyio.WouldBlock:
             raise HTTPException(503, "Smartphone relay is busy.") from None
         try:
-            # A total deadline also stops a peer that keeps sending tiny chunks.
-            with anyio.fail_after(10.0):
-                async with client.stream("POST", destination, json=message.model_dump()) as response:
-                    if response.status_code in REJECTION_STATUSES:
-                        raise HTTPException(response.status_code, "Hospital rejected the message.")
-                    if not 200 <= response.status_code < 300:
-                        raise HTTPException(502, "Hospital returned an unexpected response.")
-                    raw = await _read_bounded_response(response)
-                    try:
-                        receipt = Receipt.model_validate_json(raw)
-                    except ValidationError:
-                        raise HTTPException(502, "Hospital returned an invalid receipt.") from None
-                    # Structural agreement is checked here; only the sensor has
-                    # the secret required to verify the receipt authenticator.
-                    if receipt.sensor_id != message.sensor_id or receipt.counter != message.counter:
-                        raise HTTPException(502, "Hospital returned an invalid receipt.")
-                    return receipt
-        except (httpx.TimeoutException, TimeoutError):
-            raise HTTPException(504, "Hospital did not respond in time.") from None
-        except httpx.RequestError:
-            raise HTTPException(502, "Hospital is not reachable.") from None
+            return await _forward_to_hospital(client, destination, message)
         finally:
             admission.release()
 

@@ -260,3 +260,41 @@ def test_excess_simultaneous_request_gets_503_without_a_waiting_queue(message_an
                 release.set()
                 assert (await first).status_code == 200
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("failure, expected_status", [
+    ("rejected", 401),
+    ("unavailable", 502),
+    ("invalid_receipt", 502),
+    ("timeout", 504),
+])
+def test_relay_accepts_next_request_after_upstream_failure(message_and_receipt, failure, expected_status):
+    """An upstream error must not leave the relay's only slot occupied."""
+    packet, receipt = message_and_receipt
+
+    async def run():
+        calls = 0
+
+        def hospital(request):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                if failure == "timeout":
+                    raise httpx.ReadTimeout("Upstream timed out", request=request)
+                if failure == "rejected":
+                    return httpx.Response(401)
+                if failure == "unavailable":
+                    return httpx.Response(503)
+                return httpx.Response(200, json={})
+            return httpx.Response(201, json=receipt.model_dump())
+
+        app = create_app(transport=httpx.MockTransport(hospital), max_inflight=1)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://phone.test") as client:
+                failed = await client.post("/receive_ble_data", json=packet.model_dump())
+                assert failed.status_code == expected_status
+                recovered = await client.post("/receive_ble_data", json=packet.model_dump())
+                assert recovered.status_code == 200
+                assert recovered.json() == receipt.model_dump()
+                assert calls == 2
+    asyncio.run(run())
