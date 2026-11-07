@@ -1,3 +1,4 @@
+# tests/hospital/conftest.py
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
@@ -23,6 +24,7 @@ def setup_database():
     
     # Add dummy data for testing
     with Session(engine) as session:
+
         # 1. Seed raw measurement for Doctor/Patient tests
         sensor = session.exec(select(Sensor).where(Sensor.sensor_uuid == "sensor-abc-123")).first()
         if sensor:

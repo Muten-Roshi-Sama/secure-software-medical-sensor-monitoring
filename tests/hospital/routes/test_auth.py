@@ -1,6 +1,15 @@
 # tests/routes/test_auth.py
+from datetime import datetime, timedelta, timezone
+
+import jwt
+import pytest
 from fastapi.testclient import TestClient
+from sqlmodel import Session, select
+
+from src.hospital.database import engine
+from src.hospital.dependencies import ALGORITHM, SECRET_KEY
 from src.hospital.main import app
+from src.hospital.models import AuditLog
 from tests.hospital.conftest import DOCTOR_SMITH, client
 
 
@@ -74,4 +83,38 @@ def test_missing_token_rejected():
     
     # FastAPI's HTTPBearer returns 401 when credentials are missing
     assert res.status_code == 401 
+
+
+@pytest.mark.parametrize("token_kind, response_detail, audit_detail", [
+    ("invalid", "Invalid token", "invalid signature"),
+    ("expired", "Token expired", "expired"),
+    ("refresh", "Invalid token type", "wrong type"),
+])
+def test_bad_access_token_is_rejected_and_logged(
+    get_user_id, token_kind, response_detail, audit_detail,
+):
+    expires = datetime.now(timezone.utc) + timedelta(minutes=5)
+    if token_kind == "expired":
+        expires -= timedelta(minutes=10)
+    token = jwt.encode({
+        "user_id": get_user_id("dr_smith"),
+        "type": "refresh" if token_kind == "refresh" else "access",
+        "exp": expires,
+    }, "wrong-signing-key-for-audit-tests-only" if token_kind == "invalid" else SECRET_KEY,
+       algorithm=ALGORITHM)
+    statement = select(AuditLog).where(AuditLog.action == "authenticate").order_by(AuditLog.id)
+    with Session(engine) as session:
+        before = len(session.exec(statement).all())
+
+    response = client.get("/api/doctor/patients", headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == response_detail
+    with Session(engine) as session:
+        entries = session.exec(statement).all()
+        assert len(entries) == before + 1
+        assert entries[-1].actor_id is None
+        assert entries[-1].actor_username == "unknown"
+        assert entries[-1].result == "failure"
+        assert entries[-1].details == audit_detail
 

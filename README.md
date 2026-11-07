@@ -2,7 +2,6 @@
 
 
 
-
 ### Architecture & Stack
 - Language: Python 3.11+
 - Hospital server: FastAPI
@@ -106,7 +105,6 @@ not full SR-A7 compliance or network segmentation. Production CA management,
 automated renewal/revocation and deployment verification are not implemented.
 SR-A6 belongs to the separate smartphone branch and is not integrated here.
 
-
 ### Pytest
 ```bash
 # Run all tests
@@ -132,6 +130,14 @@ Relational model:
 - Sensors generate Measurements. 
 - DoctorPatientLink enforces object-level access control (SR-C3). 
 - AnonymMeasurement enforces privacy for researchers (SR-C5).
+- AuditLog stores actions and their hash chain.
+
+On startup, `seed_db()` calls `SQLModel.metadata.create_all(engine)` before
+checking for existing users. This adds the missing `audit_log` table without
+dropping tables or changing existing rows. Existing users prevent demo seeding.
+Use normal startup to add the table; do not use `/api/dev/reset` or `/delete`.
+The committed `hospital.db` remains the main version. Tests check this startup
+path using temporary data; they do not migrate the working database.
 
 ### Dev routes 
 Manage the database using `/data/seed.json` (disabled in production via ENV) :
@@ -167,6 +173,51 @@ pytest :
 pytest tests/hospital/routes/test_auth.py -v
 ```
 
+### Audit logging
+Goal: Create a tamper-evident SHA-256 hash chain where every entry contains `H(prev_hash || entry_data)`. Verification detects changed entries and broken links; deleting the end of the chain needs an external checkpoint to detect.
+
+The routes log successful and failed logins, successful token refreshes, invalid access tokens, data reads and role/patient access denials. Entries record the actor, action and result without storing passwords or tokens. In `src/hospital/audit.py`, reusable functions write entries and verify the chain. TLS handshake failures happen before the API and are not recorded here.
+
+
+
+#### Usage in other files
+- Call `log_action(...)` inside the same `with Session(engine)` block after the database operation. It commits the audit entry and any pending changes together; do not commit separately.
+- One process-wide lock protects reading the previous hash, adding the entry and committing. Run one server process, as in the start command above. Multiple workers or other database writers need database-level coordination before this guarantee can be extended to them.
+- For denials, use `log_denial()` and then raise the HTTP exception.
+- `log_action` also accepts anonymous actions such as failed logins. `log_denial` requires an authenticated `User` object and is used inside `RoleChecker` and object-level authorization checks.
+
+
+
+`GET /api/dev/audit/verify` checks the chain. Like the other dev routes, it is disabled when `ENV=production`.
+
+Pytest:
+- `test_login_writes_audit_entry`: Successful logins are logged (Validates SR-D1).
+- `test_failed_login_logged_with_username`: Failed logins are logged with the attempted username (Validates SR-D1).
+- `test_doctor_read_logs_success`: Successful data reads by doctors are logged (Validates SR-D1).
+- `test_doctor_denial_logged`: Access denied by object-level authorization (e.g., wrong patient) is logged (Validates SR-D1).
+- `test_role_check_denial_is_logged`: Access denied by the RoleChecker (RBAC) is logged (Validates SR-D1).
+- `test_researcher_denial_on_doctor_route_is_logged`: Cross-role access attempts are logged (Validates SR-D1).
+- `test_chain_is_intact_after_activity`: Proves the chain remains verifiably intact after normal operations (Validates SR-D2).
+- `test_chain_detects_tampering`: Proves that manually modifying a database record breaks the chain and is detected by the verification function (Validates SR-D2).
+- `test_concurrent_audit_writes_keep_chain_valid`: Checks concurrent writes using separate connections to a temporary SQLite file.
+- `test_bad_access_token_is_rejected_and_logged` in `routes/test_auth.py`: Checks 401 responses and audit entries for invalid, expired and wrong-type tokens.
+- `test_mtls_authorized_read_is_logged` in `test_tls.py`: Checks that an authorized read over real mTLS creates the correct audit entry.
+
+
+Run:
+```bash
+pytest tests/hospital/test_audit.py -v
+# Run auditing, authentication, database and real mTLS tests together
+pytest tests/hospital -q
+```
+
+Notes :
+- The dev `/reset` endpoint wipes the audit log. That's intentional for development. In production, audit logs would live in a separate, write-once store.
+- Log chain verification is done using the dev routes. In production, this endpoint would be restricted to administrators or an external monitoring service.
+- Known Limitation (SR-D2): No periodic checkpoints/signing. In production, you would sign the chain head every N minutes with a key stored in an HSM and publish it to an external trust domain (WORM storage) to prevent truncation attacks.
+
+
+
 ### 2. Doctor API
 Doctor can only access data for patients explicitly assigned to them in the database.
 
@@ -181,7 +232,9 @@ pytest tests/hospital/routes/test_doctor.py -v
 ```
 
 ### 3. Researcher API
-Researchers can only access an anonymized dataset that contains no links to patient identities or specific sensors.
+Researchers can access a separate dataset without direct patient or sensor IDs.
+Individual values and timestamps remain visible; this does not establish
+anonymity against re-identification using other information.
 
 pytest:
 - `test_researcher_accesses_anonymized_data`: Positive scenario; a researcher successfully retrieves the anonymized dataset (Validates SR-C5).
@@ -213,10 +266,11 @@ Run the simulation (sends data to the running server):
 
 
 TODO :
-- Audit Logging (SR-D1, SR-D2)
+- External audit checkpoints and write-once storage (SR-D2)
 - Rate Limiting (SR-E1)
 - Data Ingestion Endpoint (SR-A1, SR-A2, SR-A3)
 - Smartphone transport (SR-A6): separate smartphone branch
+- Database rollback/deletion and user/assignment-table integrity.
 ### x. Doctor CLI (For Presentation)
 To demonstrate the live flow, you can run the interactive Doctor CLI:
 
@@ -227,17 +281,12 @@ python src/doctor/main.py
 
 
 
-### x. Audit Logging
-
-
-
-
 ---
 ---
 
 ## TODO (Remaining)
 Requirements :
-- Audit Logging (SR-D1, SR-D2): Hash-chain logging for reads/writes.
+- Audit Logging (SR-D2): External checkpoints and write-once storage.
 - Rate Limiting (SR-E1): Protect login endpoint from brute force.
 - Secure Transport (SR-A6): HTTPS / TLS configuration.
 - Attacker Scripts: Write /attacker/main.py to demo negative scenarios live.
@@ -268,13 +317,13 @@ Dockerization:
 ### Unreasonable requirements :
 - `HSM / KMS (SR-B1)`: In a production system, encryption keys would be stored in an HSM. In our PoC, they are securely loaded via environment variables.
 - `FIDO2/MFA (SR-C1)`: Our PoC uses passwords. In production, this would be extended with WebAuthn.
-- `WORM Storage (SR-D2)`: Our PoC uses a hash-chain in SQLite. In production, this would write to an immutable cloud storage bucket.
+- `WORM Storage (SR-D2)`: The SQLite hash chain is implemented. A trusted external checkpoint and write-once storage remain future work.
 
 
 ### Preventing Privilege Escalation (SR-C3, SR-C4)
 1. Cryptographic Integrity: If a user tries to modify the token to change their role, the cryptographic signature breaks. The server returns 401 Unauthorized before the request even reaches the route.
 
-2. RoleChecker Class: For routes requiring specific privileges (e.g., /api/doctor/patients), the RoleChecker dependency intercepts the request. It extracts the verified role from the token. If a patient sends their own valid JWT to a doctor's route, the RoleChecker sees "role": "patient", blocks the execution, and returns 403 Forbidden.
+2. RoleChecker Class: For routes requiring specific privileges (e.g., /api/doctor/patients), the RoleChecker dependency intercepts the request. It loads the authenticated user from the database and checks the role stored there. If a patient sends their own valid JWT to a doctor's route, the RoleChecker sees "role": "patient", blocks the execution, and returns 403 Forbidden.
 
 
 
@@ -300,11 +349,7 @@ Dockerization:
 
 
 
-
----
-.
-.
-
+### Original implementation plan (historical; use the quickstart above)
 
 1. Hospital Server
 - Set up FastAPI in src/hospital/main.py
@@ -324,7 +369,7 @@ Dockerization:
 
 - Sensor (src/sensor/sensor.py)
 - Write a script that generates fake medical data.
-- Encrypt it using AES-GCM (using a hardcoded shared key for now).
+- Encrypt it using AES-GCM with a separately provisioned random key per sensor.
 - Send it via HTTP POST to the Smartphone (simulating BLE).
 
 3. Hospital Ingestion (src/hospital/main.py)
