@@ -5,7 +5,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlmodel import Session, select
 from .database import engine
 from .models import User
-from .audit import log_denial 
+from .audit import log_denial, log_action
 
 SECRET_KEY = "super_secret_poc_key_do_not_use_in_prod"
 ALGORITHM = "HS256"
