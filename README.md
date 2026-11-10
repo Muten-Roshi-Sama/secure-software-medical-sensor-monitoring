@@ -143,6 +143,14 @@ In `src/hospital/audit.py`, we define reusable functions to write to the log tab
 
 
 Added a dev route to verify the log chain integrity in `/hospital/main.py`
+```bash
+# Consult to see logs IRT :
+http://127.0.0.1:8000/api/dev/audit
+
+# Run manual demo script
+curl -X POST http://127.0.0.1:8000/api/dev/reset
+python scripts/demo_audit.py
+```
 
 Pytest:
 - `test_login_writes_audit_entry`: Successful logins are logged (Validates SR-D1).
@@ -164,6 +172,10 @@ Notes :
 - The dev `/reset` endpoint wipes the audit log. That's intentional for development. In production, audit logs would live in a separate, write-once store.
 - Log chain verification is done using the dev routes. In production, this endpoint would be restricted to administrators or an external monitoring service.
 - Known Limitation (SR-D2): No periodic checkpoints/signing. In production, we would sign the chain head every N minutes with a key stored in an HSM and publish it to an external trust domain (WORM storage) to prevent truncation attacks.
+
+
+
+
 
 
 

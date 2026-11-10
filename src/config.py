@@ -10,16 +10,20 @@ DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(__file__), "hospital
 #   Prod : store inside a .env (we store it here so the app runs easily as a PoC).
 JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "super_secret_poc_key_do_not_use_in_prod")
 JWT_ALGORITHM = "HS256"
-
-# ----- Rate Limiting----
-# For Auth
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 15))
 REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", 7))
-LOGIN_FAILURE_WINDOW_MINUTES = int(os.getenv("LOGIN_FAILURE_WINDOW_MINUTES", 15))  # ACCOUNT THROTTLE (Brute-force protection), used in /login
-LOGIN_FAILURE_THRESHOLD = int(os.getenv("LOGIN_FAILURE_THRESHOLD", 5))              # used in /login
+
+
+# ----- Rate Limiting----
+# ACCOUNT THROTTLE  (used in /login — SR-C1)
+LOGIN_FAILURE_WINDOW_MINUTES = int(os.getenv("LOGIN_FAILURE_WINDOW_MINUTES", 15)) # used in /login
+LOGIN_FAILURE_THRESHOLD = int(os.getenv("LOGIN_FAILURE_THRESHOLD", 5))            # used in /login
+
+# RATE LIMITING  (used now — SR-E1)
+RATE_LIMIT_LOGIN_PER_IP = int(os.getenv("RATE_LIMIT_LOGIN_PER_IP", 10))
+RATE_LIMIT_REFRESH_PER_IP = int(os.getenv("RATE_LIMIT_REFRESH_PER_IP", 10))
 
 # Rate limits per endpoint (per minute)
-RATE_LIMIT_REFRESH_PER_IP = int(os.getenv("RATE_LIMIT_REFRESH_PER_IP", 10))  # /refresh
 RATE_LIMIT_INGEST_PER_IP = int(os.getenv("RATE_LIMIT_INGEST_PER_IP", 120))
 RATE_LIMIT_INGEST_PER_SENSOR = int(os.getenv("RATE_LIMIT_INGEST_PER_SENSOR", 20))
 RATE_LIMIT_DOCTOR_PER_USER = int(os.getenv("RATE_LIMIT_DOCTOR_PER_USER", 60))

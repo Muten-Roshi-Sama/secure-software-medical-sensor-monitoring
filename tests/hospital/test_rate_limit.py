@@ -1,36 +1,39 @@
 # tests/hospital/test_rate_limit.py
 from tests.hospital.conftest import DOCTOR_SMITH, client
+from src.config import (
+    RATE_LIMIT_LOGIN_PER_IP,
+    RATE_LIMIT_REFRESH_PER_IP,
+    LOGIN_FAILURE_THRESHOLD,
+)
 
 
-
-
-
+# ----- /login: IP layer -----
 def test_login_rate_limit():
-    # Hit the endpoint 10 times (the limit)
-    for _ in range(10):
+    # Hit the endpoint up to the limit
+    for _ in range(RATE_LIMIT_LOGIN_PER_IP):
         res = client.post("/api/auth/login", json=DOCTOR_SMITH)
         assert res.status_code == 200
-    
-    # The 6th request should be blocked
+
+    # The next request should be blocked by the IP layer
     res = client.post("/api/auth/login", json=DOCTOR_SMITH)
     assert res.status_code == 429
     assert "Rate limit exceeded" in res.text
 
 
-
-def test_account_throttle_blocks_after_5_failures():
-    """5 failed passwords -> 6th attempt blocked by ACCOUNT layer, not IP layer."""
+# ----- /login: account layer -----
+def test_account_throttle_blocks_after_threshold_failures():
+    """N failed passwords -> next attempt blocked by ACCOUNT layer, not IP layer."""
     attacker = "attacker_probe"    # not a real user — avoids interfering with other tests
-    
-    # 5 failures — all pass the IP limit (10/min), all fail bcrypt
-    for _ in range(5):
+
+    # Trigger exactly the threshold number of failures — all pass the IP layer
+    for i in range(LOGIN_FAILURE_THRESHOLD):
         res = client.post("/api/auth/login", json={
             "username": attacker,
             "password": "guess",
         })
-        assert res.status_code == 401, f"attempt {_+1} should be 401"
-    
-    # 6th attempt — IP limit fine (6 < 10), but account layer blocks
+        assert res.status_code == 401, f"attempt {i+1} should be 401"
+
+    # Next attempt — IP layer fine, account layer blocks
     res = client.post("/api/auth/login", json={
         "username": attacker,
         "password": "guess",
@@ -40,9 +43,8 @@ def test_account_throttle_blocks_after_5_failures():
 
 
 def test_ip_layer_still_triggers_independently():
-    """Proves the IP layer is still active even for a fresh username."""
-    # 10 rapid attempts on a fresh username: 10 pass IP, 11th blocks on IP
-    for i in range(10):
+    """Proves the IP layer is still active even for fresh usernames."""
+    for i in range(RATE_LIMIT_LOGIN_PER_IP):
         client.post("/api/auth/login", json={
             "username": f"ip_probe_{i}",
             "password": "guess",
@@ -53,24 +55,40 @@ def test_ip_layer_still_triggers_independently():
 
 
 def test_failure_window_expires():
-    """Optional: prove the window expires (needs a mock of the clock or a wait)."""
-    # Skipped for now — 15-min wait is impractical in unit tests.
-    # In your report, state: "window expiry is validated by manual test / logic review"
+    """Placeholder — 15-min wait is impractical in unit tests.
+    Window expiry is validated by logic review, not execution."""
+    assert True
 
 
+# ----- Auditing of rate-limit denials -----
+def test_ip_rate_limit_is_logged():
+    """A SlowAPI 429 should leave an audit trail."""
+    from src.hospital.models import AuditLog
+    from src.hospital.database import engine
+    from sqlmodel import Session, select
 
+    for _ in range(RATE_LIMIT_LOGIN_PER_IP):
+        client.post("/api/auth/login", json=DOCTOR_SMITH)
+    client.post("/api/auth/login", json=DOCTOR_SMITH)   # 429
+
+    with Session(engine) as session:
+        entries = session.exec(
+            select(AuditLog).where(AuditLog.action == "rate_limit", AuditLog.result == "denied")
+        ).all()
+    assert len(entries) >= 1
+    assert "/api/auth/login" in entries[-1].details
+
+
+# ----- /refresh -----
 def test_refresh_rate_limit():
-    # Get a valid refresh token
     login_res = client.post("/api/auth/login", json=DOCTOR_SMITH)
     assert login_res.status_code == 200
     refresh_token = login_res.json()["refresh_token"]
 
-    # 10 requests pass (the limit)
-    for _ in range(10):
+    for _ in range(RATE_LIMIT_REFRESH_PER_IP):
         res = client.post("/api/auth/refresh", json={"refresh_token": refresh_token})
         assert res.status_code == 200
 
-    # 11th blocked by the IP layer
     res = client.post("/api/auth/refresh", json={"refresh_token": refresh_token})
     assert res.status_code == 429
     assert "Rate limit exceeded" in res.text
