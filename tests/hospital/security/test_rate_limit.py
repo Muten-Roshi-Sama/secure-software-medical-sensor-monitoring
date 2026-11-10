@@ -1,10 +1,13 @@
 # tests/hospital/test_rate_limit.py
-from tests.hospital.conftest import DOCTOR_SMITH, client
+from tests.hospital.conftest import DOCTOR_SMITH, RESEARCHER_ALICE, client
 from src.hospital.config import (
     RATE_LIMIT_LOGIN_PER_IP,
     RATE_LIMIT_REFRESH_PER_IP,
     LOGIN_FAILURE_THRESHOLD,
+    RATE_LIMIT_DOCTOR_PER_IP,
+    RATE_LIMIT_RESEARCHER_PER_IP,
 )
+
 
 
 # ----- /login: IP layer -----
@@ -90,5 +93,48 @@ def test_refresh_rate_limit():
         assert res.status_code == 200
 
     res = client.post("/api/auth/refresh", json={"refresh_token": refresh_token})
+    assert res.status_code == 429
+    assert "Rate limit exceeded" in res.text
+
+
+
+
+
+# -------
+def test_doctor_patients_rate_limit(auth_headers):
+    """GET /api/doctor/patients is blocked after N requests from the same IP."""
+    headers = auth_headers(DOCTOR_SMITH)   # one login, reuse token
+
+    for _ in range(RATE_LIMIT_DOCTOR_PER_IP):
+        res = client.get("/api/doctor/patients", headers=headers)
+        assert res.status_code == 200
+
+    res = client.get("/api/doctor/patients", headers=headers)
+    assert res.status_code == 429
+    assert "Rate limit exceeded" in res.text
+
+
+def test_doctor_measurements_rate_limit(auth_headers, get_user_id):
+    """GET /api/doctor/patient/{id}/measurements shares the doctor's IP budget."""
+    headers = auth_headers(DOCTOR_SMITH)
+    john_id = get_user_id("patient_john")
+
+    for _ in range(RATE_LIMIT_DOCTOR_PER_IP):
+        res = client.get(f"/api/doctor/patient/{john_id}/measurements", headers=headers)
+        assert res.status_code == 200
+
+    res = client.get(f"/api/doctor/patient/{john_id}/measurements", headers=headers)
+    assert res.status_code == 429
+
+
+def test_researcher_rate_limit(auth_headers):
+    """GET /api/researcher/anonymized-data is blocked after N requests."""
+    headers = auth_headers(RESEARCHER_ALICE)
+
+    for _ in range(RATE_LIMIT_RESEARCHER_PER_IP):
+        res = client.get("/api/researcher/anonymized-data", headers=headers)
+        assert res.status_code == 200
+
+    res = client.get("/api/researcher/anonymized-data", headers=headers)
     assert res.status_code == 429
     assert "Rate limit exceeded" in res.text

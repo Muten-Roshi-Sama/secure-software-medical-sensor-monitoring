@@ -1,6 +1,6 @@
 # src/hospital/routes/doctor.py
 # libs
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlmodel import Session, select
 
 # db
@@ -9,6 +9,10 @@ from ..database import engine, User, Sensor, DoctorPatientLink, Measurement
 # security
 from ..security.audit import log_action, log_denial
 from ..security.dependencies import RoleChecker
+from ..security.rate_limit import limiter
+
+# config
+from src.hospital.config import RATE_LIMIT_DOCTOR_PER_IP
 
 
 router = APIRouter(prefix="/api/doctor", tags=["Doctor"])
@@ -16,7 +20,12 @@ require_doctor = RoleChecker(["doctor"])
 
 
 @router.get("/patients")
-def get_my_patients(current_user: User = Depends(require_doctor)):
+@limiter.limit(f"{RATE_LIMIT_DOCTOR_PER_IP}/minute")
+def get_my_patients(
+    request: Request,
+    response: Response,
+    current_user: User = Depends(require_doctor),
+):
     with Session(engine) as session:
         statement = (
             select(User)
@@ -28,8 +37,15 @@ def get_my_patients(current_user: User = Depends(require_doctor)):
         session.commit()
         return {"patients": [{"id": p.id, "username": p.username} for p in patients]}
 
+
 @router.get("/patient/{patient_id}/measurements")
-def get_patient_measurements(patient_id: int, current_user: User = Depends(require_doctor)):
+@limiter.limit(f"{RATE_LIMIT_DOCTOR_PER_IP}/minute")
+def get_patient_measurements(
+    patient_id: int,
+    request: Request,
+    response: Response,
+    current_user: User = Depends(require_doctor),
+):
     with Session(engine) as session:
         assignment = session.exec(
             select(DoctorPatientLink)
@@ -54,3 +70,5 @@ def get_patient_measurements(patient_id: int, current_user: User = Depends(requi
         session.commit()
         return {"patient_id": patient_id,
                 "measurements": [{"value": m.value, "time": m.recorded_at} for m in measurements]}
+
+
