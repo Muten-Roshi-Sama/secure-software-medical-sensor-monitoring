@@ -1,7 +1,7 @@
 # tests/test_database.py
 from sqlmodel import Session, select
 from src.hospital.database import engine
-from src.hospital.models import User, Sensor, DoctorPatientLink
+from src.hospital.database import User, Sensor, DoctorPatientLink
 
 def test_db_seeding():
     with Session(engine) as session:

@@ -1,15 +1,23 @@
 # /hospital/main.py
 import os
 from contextlib import asynccontextmanager
+# libs
 from fastapi import FastAPI, Depends, HTTPException, APIRouter
-from .database import init_db_and_seed, drop_db, seed_db
-from .routes import auth, doctor, patient, researcher
-from .rate_limit import register_rate_limiting
 from fastapi.responses import HTMLResponse
 from sqlmodel import Session, select
-from .database import engine
-from .models import AuditLog
-from .audit import verify_log_chain
+# db
+from .database import (
+    engine, init_db_and_seed, seed_db, drop_db,
+    AuditLog,
+)
+# routes
+from .routes import auth, doctor, patient, researcher
+# security
+from .security.audit import verify_log_chain
+from .security.rate_limit import register_rate_limiting
+
+
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -63,7 +71,6 @@ def dev_reset_database():
 
 
 # ------------------- Log chain verification -------------------
-from .audit import verify_log_chain
 @dev_router.get("/audit/verify")
 def dev_audit_verify():
     ok, message = verify_log_chain()
@@ -111,7 +118,7 @@ def dev_audit_view():
     <html>
     <head>
         <title>Audit Log — Hospital Secure Server</title>
-        <meta http-equiv="refresh" content="10">
+        <meta http-equiv="refresh" content="3">
         <style>
             body {{ font-family: -apple-system, sans-serif; padding: 24px; max-width: 1400px; margin: auto; }}
             h1 {{ margin: 0 0 16px 0; }}
@@ -126,7 +133,7 @@ def dev_audit_view():
     <body>
         <h1>Audit Log</h1>
         <div class="banner">{banner_text}</div>
-        <div class="meta">{len(entries)} entries · auto-refresh every 10s</div>
+        <div class="meta">{len(entries)} entries · auto-refresh every 3s</div>
         <table>
             <thead>
                 <tr>

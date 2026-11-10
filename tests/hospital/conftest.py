@@ -5,8 +5,9 @@ from sqlmodel import Session, select
 
 from src.hospital.main import app
 from src.hospital.database import drop_db, seed_db, engine
-from src.hospital.models import Sensor, Measurement, User, AnonymMeasurement
-from src.hospital.rate_limit import limiter
+
+from src.hospital.database import Sensor, Measurement, User, AnonymMeasurement
+from src.hospital.security.rate_limit import limiter
 
 
 client = TestClient(app)

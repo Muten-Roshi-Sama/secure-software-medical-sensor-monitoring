@@ -18,42 +18,54 @@
 ### Project Structure
 ```bash
 /data
+├── hospital.db              # SQLite database (auto-created, gitignored)
 └── seed.json                # Initial users, sensors, and assignments
+
+/scripts
+└── demo_audit.py            # Manual demo: exercises every audit path live
+
+/src
+└── /hospital
+    ├── config.py            # Centralized config (env-var driven, 12-factor)
+    ├── main.py              # FastAPI entry point & Lifespan
+    │
+    ├── /database            # Persistence layer
+    │   ├── database.py      # Engine, seed_db, drop_db, init
+    │   └── models.py        # SQLModel tables (User, Sensor, Measurement, AuditLog…)
+    │
+    ├── /security            # Security-critical code (isolated for auditability)
+    │   ├── dependencies.py  # JWT validation & RoleChecker
+    │   ├── audit.py         # Hash-chain logging + verification
+    │   └── rate_limit.py    # SlowAPI limiter + 429 audit handler
+    │
+    └── /routes              # HTTP surface (thin controllers)
+        ├── auth.py          # Login & Refresh (rate limited, account throttle)
+        ├── doctor.py        # Doctor endpoints (RBAC + object-level auth)
+        ├── patient.py       # Patient endpoints (/me)
+        └── researcher.py    # Researcher endpoints (anonymized data)
 
 /tests
 └── /hospital
-    ├── conftest.py          # Pytest fixtures (DB setup, client, auth headers)
-    ├── test_database.py
+    ├── conftest.py          # Shared fixtures: DB reset, client, auth_headers
+    ├── test_database.py     # Schema + seeding
+    ├── test_auth.py         # Login, JWT, tampering, expiry
+    ├── test_audit.py        # Audit log entries + hash-chain integrity
+    ├── test_rate_limit.py   # IP + account throttles, 429 audit
     └── /routes
-        ├── test_auth.py
         ├── test_doctor.py
         ├── test_patient.py
         └── test_researcher.py
 
-/src
-├── /attacker                # Scripts to demo negative security scenarios
-├── /doctor
-│   └── main.py              # CLI Client: Logs in and fetches patient data
-├── /researcher              # CLI Client: Fetches anonymized data
-├── /sensor
-│   └── simulate_ingest.py   # Simulates the sensor encrypting and sending data
-├── /smartphone              # (For teammate: Emulates untrusted relay)
-└── /hospital
-    ├── main.py              # FastAPI entry point & Lifespan
-    ├── database.py          # SQLite engine & seeding logic
-    ├── models.py            # SQLModel tables (Users, Sensors, Measurements...)
-    ├── dependencies.py      # JWT validation & RoleChecker
-    └── /routes
-        ├── auth.py          # Login & Refresh tokens
-        ├── doctor.py        # Doctor endpoints (RBAC)
-        ├── patient.py       # Patient endpoints (/me)
-        ├── researcher.py    # Researcher endpoints (Anonymized data)
-        └── ingest.py        # Receives and decrypts sensor data
-
-pytest.ini                   # Fixes module import paths
+pytest.ini                   # pythonpath fix (so `src.*` imports work)
 requirements.txt
 README.md
 ```
+
+### Architectural layers
+The hospital server is split into three layers, which keeps security-critical code in one auditable place:
+- **`database/`** — persistence only. No auth, no HTTP logic.
+- **`security/`** — every enforcement point (JWT, RBAC, audit, rate limit) lives here.
+- **`routes/`** — HTTP surface. Thin controllers that call into the two layers above.
 
 
 

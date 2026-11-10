@@ -8,9 +8,8 @@ from tests.hospital.conftest import (
     client
 )
 from src.hospital.database import engine
-from src.hospital.models import AuditLog
-from src.hospital.audit import verify_log_chain, log_action
-
+from src.hospital.database import AuditLog
+from src.hospital.security.audit import verify_log_chain, log_action
 
 
 def test_login_writes_audit_entry():

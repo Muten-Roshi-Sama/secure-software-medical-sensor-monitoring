@@ -1,18 +1,25 @@
-from fastapi import APIRouter, HTTPException, Depends, Request, Response
-from pydantic import BaseModel
-from sqlmodel import Session, select
+# auth.py
+# stdlib
+from datetime import datetime, timezone, timedelta
+
+# libs
 import bcrypt
 import jwt
-from ..database import engine
-from ..models import User, AuditLog
-from ..audit import log_action
-from ..dependencies import create_access_token, create_refresh_token, JWT_SECRET_KEY, JWT_ALGORITHM
-
-from ..rate_limit import limiter
-from datetime import datetime, timezone, timedelta
+from fastapi import APIRouter, HTTPException, Depends, Request, Response
+from pydantic import BaseModel
 from sqlalchemy import func
+from sqlmodel import Session, select
 
-from src.config import (
+# db
+from ..database import engine, User, AuditLog
+
+# security
+from ..security.audit import log_action
+from ..security.dependencies import create_access_token, create_refresh_token
+from ..security.rate_limit import limiter
+
+# config
+from src.hospital.config import (
     JWT_SECRET_KEY, JWT_ALGORITHM,
     LOGIN_FAILURE_WINDOW_MINUTES, LOGIN_FAILURE_THRESHOLD,
     RATE_LIMIT_REFRESH_PER_IP,

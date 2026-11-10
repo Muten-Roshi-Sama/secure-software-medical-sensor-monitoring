@@ -1,11 +1,14 @@
 # src/hospital/routes/researcher.py
+# libs
 from fastapi import APIRouter, Depends
 from sqlmodel import Session, select
-from ..database import engine
-from ..models import User, AnonymMeasurement
-from ..dependencies import RoleChecker
-from ..audit import log_action
 
+# db
+from ..database import engine, User, AnonymMeasurement
+
+# security
+from ..security.audit import log_action
+from ..security.dependencies import RoleChecker
 
 router = APIRouter(prefix="/api/researcher", tags=["Researcher"])
 require_researcher = RoleChecker(["researcher"])

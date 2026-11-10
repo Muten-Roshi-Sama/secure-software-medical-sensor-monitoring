@@ -1,18 +1,26 @@
+# /src/hospital/security/dependencies.py
+# stdlib
 import datetime
+
+# libs
 import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlmodel import Session, select
-from .database import engine
-from .models import User
+
+# db
+from ..database import engine, User
+
+# security
 from .audit import log_denial, log_action
 
+# config
+from src.hospital.config import (
+    JWT_SECRET_KEY, JWT_ALGORITHM,
+    ACCESS_TOKEN_EXPIRE_MINUTES, REFRESH_TOKEN_EXPIRE_DAYS,
+)
 
-from src.config import JWT_SECRET_KEY, JWT_ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES, REFRESH_TOKEN_EXPIRE_DAYS
-# JWT_SECRET_KEY = "super_secret_poc_key_do_not_use_in_prod"
-# JWT_ALGORITHM = "HS256"
-# ACCESS_TOKEN_EXPIRE_MINUTES = 15
-# REFRESH_TOKEN_EXPIRE_DAYS = 7
+# -----------------------------
 
 security = HTTPBearer()
 

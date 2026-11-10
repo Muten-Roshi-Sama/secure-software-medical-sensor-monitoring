@@ -1,14 +1,24 @@
 # src/hospital/rate_limit.py
-import os
+import os  # stdlib
+
+# libs
 from fastapi import FastAPI, Request
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from sqlmodel import Session
 
-from src.config import REDIS_URL
-from .database import engine
-from .audit import log_action   # careful with import cycles — see note below
+# db
+from ..database import engine
+
+# security
+from .audit import log_action
+
+# config
+from src.hospital.config import REDIS_URL
+
+
+
 
 limiter = Limiter(
     key_func=get_remote_address,
@@ -28,7 +38,7 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
             details=f"path={request.url.path}, limit={exc.detail}",
         )
         session.commit()
-    return await _rate_limit_exceeded_handler(request, exc)
+    return _rate_limit_exceeded_handler(request, exc)
 
 def register_rate_limiting(app: FastAPI) -> None:
     app.state.limiter = limiter

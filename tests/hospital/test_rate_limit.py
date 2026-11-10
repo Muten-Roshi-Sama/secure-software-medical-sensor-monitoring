@@ -1,6 +1,6 @@
 # tests/hospital/test_rate_limit.py
 from tests.hospital.conftest import DOCTOR_SMITH, client
-from src.config import (
+from src.hospital.config import (
     RATE_LIMIT_LOGIN_PER_IP,
     RATE_LIMIT_REFRESH_PER_IP,
     LOGIN_FAILURE_THRESHOLD,
@@ -63,9 +63,9 @@ def test_failure_window_expires():
 # ----- Auditing of rate-limit denials -----
 def test_ip_rate_limit_is_logged():
     """A SlowAPI 429 should leave an audit trail."""
-    from src.hospital.models import AuditLog
     from src.hospital.database import engine
     from sqlmodel import Session, select
+    from src.hospital.database import AuditLog
 
     for _ in range(RATE_LIMIT_LOGIN_PER_IP):
         client.post("/api/auth/login", json=DOCTOR_SMITH)

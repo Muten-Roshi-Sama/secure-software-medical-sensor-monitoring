@@ -1,12 +1,18 @@
 # src/hospital/audit.py
+# stdlib
 import hashlib
 import threading
 from datetime import datetime, timezone
 from typing import Optional
+
+# libs
 from sqlmodel import Session, select
 
-from .database import engine
-from .models import AuditLog, User
+# db
+from ..database import engine, AuditLog, User
+
+
+
 
 # Serializes writes so two concurrent requests can't read the same prev_hash
 _audit_lock = threading.Lock()

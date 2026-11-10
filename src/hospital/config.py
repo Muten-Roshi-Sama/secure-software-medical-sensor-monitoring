@@ -4,7 +4,9 @@ import os
 # --- DATABASE ---
 #   Dev  : use a local SQLite file. 
 #   Prod : point to a secure Postgres/MySQL instance.
-DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(__file__), "hospital", "hospital.db"))
+DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(__file__), "../../data/hospital.db")) #! INSIDE ./data !!!
+SEED_FILE_PATH = os.path.join(os.path.dirname(__file__), "../../data/seed.json")
+
 
 # --- JWT / AUTHENTICATION ---
 #   Prod : store inside a .env (we store it here so the app runs easily as a PoC).
