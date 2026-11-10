@@ -167,6 +167,49 @@ Notes :
 
 
 
+### Rate Limiting
+There are 2 types of attacks we need to manage : 
+- **Brute force** : One IP, many passwords on one account. Solved by adding a per-account counter (e.g., 5 failures / 15 min)
+
+- **Credential stuffing** : Many IPs, one password across many accounts	Solved by adding a per-IP counter (e.g., 10 attempts / min)
+
+
+#### limits implemented
+
+
+|Scope	|Endpoint	|Limit	|Rationale|
+|--------|-----------|-------|---------|
+|Per IP	|POST /api/auth/login	|10 / minute	|Stops scripted floods|
+|Per account	|POST /api/auth/login	|5 failures / 15 min	|Stops targeted brute force|
+|Per IP	|POST /api/auth/refresh	|5 / minute	|Refresh tokens shouldn't be hammered|
+|Per user	|GET /api/doctor/patient/{id}/measurements	|60 / minute	|Bulk scraping|
+|Per IP	|POST /api/ingest	|120 / minute	|High volume, but bound it|
+
+Note : 
+- The account counter should only increment on failed login attempts, and reset on success. 
+- Otherwise a legitimate user who fat-fingers their password twice gets penalised. 
+- The IP counter can count all attempts.
+- [Source - Login Rate Limiting and Brute-Force Protection in FastAPI](https://dhairyasenjaliya.com/blog/fastapi-login-rate-limiting-brute-force-protection)
+
+#### Dependencies & Implementation
+add to `requirements.txt` :
+```bash
+slowapi[redis]
+redis
+```
+
+We reuse the same implementation as with Auditing :
+- create helper functions in a new file (`rate_limit.py`).
+- use them in the action functions where needed.
+
+
+
+Notes :
+- Redis will make our app scalable
+
+
+---
+
 ### ACL - Doctor API
 Doctor can only access data for patients explicitly assigned to them in the database.
 
