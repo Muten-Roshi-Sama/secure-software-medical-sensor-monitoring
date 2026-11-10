@@ -129,12 +129,14 @@ pytest tests/hospital/routes/test_auth.py -v
 ### Audit logging
 Goal: Create a tamper-evident hash chain where every entry contains `H(prev_hash || entry_data)`. If anyone modifies or deletes a record, the chain breaks and verification fails.
 
-The system creates a log of every action taken by any actor, including its results, parameters, and the identity of the actor. In `src/hospital/audit.py`, we define reusable functions to write to the log table and verify the hash chain's integrity.
+The system creates a log of every action taken by any actor, including its results, parameters, and the identity of the actor. 
+
+In `src/hospital/audit.py`, we define reusable functions to write to the log table and verify the hash chain's integrity.
 
 
 
 #### Usage in other files
-- The pattern is to call `log_action(...)` inside the same `with Session(engine)` block as the database operation, then commit (ensuring atomicity).
+- For every action that needs to be logged, the pattern is to call `log_action(...)` inside the same `with Session(engine)` block as the database operation, then commit (ensuring atomicity).
 - For denials, use `log_denial()` and then raise the HTTP exception.
 - Use `log_action` for all actions (including anonymous actions like failed logins or sensor ingestion). `log_denial` requires an authenticated `User` object and is used inside `RoleChecker` and object-level authorization checks.
 
@@ -161,11 +163,11 @@ pytest tests/hospital/test_audit.py -v
 Notes :
 - The dev `/reset` endpoint wipes the audit log. That's intentional for development. In production, audit logs would live in a separate, write-once store.
 - Log chain verification is done using the dev routes. In production, this endpoint would be restricted to administrators or an external monitoring service.
-- Known Limitation (SR-D2): No periodic checkpoints/signing. In production, you would sign the chain head every N minutes with a key stored in an HSM and publish it to an external trust domain (WORM storage) to prevent truncation attacks.
+- Known Limitation (SR-D2): No periodic checkpoints/signing. In production, we would sign the chain head every N minutes with a key stored in an HSM and publish it to an external trust domain (WORM storage) to prevent truncation attacks.
 
 
 
-### Doctor API
+### ACL - Doctor API
 Doctor can only access data for patients explicitly assigned to them in the database.
 
 pytest:
@@ -178,7 +180,7 @@ pytest:
 pytest tests/hospital/routes/test_doctor.py -v
 ```
 
-### Researcher API
+### ACL - Researcher API
 Researchers can access a separate dataset without direct patient or sensor IDs.
 Timestamps are rounded to UTC days, but individual values remain visible; this
 does not establish anonymity against re-identification using other information.
@@ -192,7 +194,7 @@ pytest:
 pytest tests/hospital/routes/test_researcher.py -v
 ```
 
-### Patient API
+### ACL - Patient API
 Patient API is minimal by design. It only allows patients to view their own medical measurements. 
 -> aka smartphone can consult its own metrics.
 
@@ -206,17 +208,13 @@ pytest tests/hospital/routes/test_patient.py -v
 ```
 
 
-### Audit Logging
-
-
-TODO :
-- Audit Logging (SR-D1, SR-D2)
+### TODO :
 - Broader account and network rate limiting (SR-E1); the relay already has body,
   response, deadline and concurrency limits.
 - Database rollback/deletion and user/assignment-table integrity.
 
 - use /doctor, /researcher... to add a small script/UI to show the flow of each user for the presentation
-- use /attacker to add small scripts that try to break (can basically reuse pytests).
+- use /attacker to add small scripts that try to break (reuse pytests but add visual).
 
 - Dockerization
 
@@ -247,57 +245,6 @@ Unreasonable requirements :
 - v0.2 - architecture: Every component acts as a microservice/Web Server. BLE simulated via HTTP.
 - V0.1 - Initial file structure created, empty folders for all actors.
 - v0.0 - Initial commit, README created.
-
-
-
-
-
-### Original implementation plan (historical; use the quickstart above)
-
-1. Hospital Server
-- Set up FastAPI in src/hospital/main.py
-- Create a basic GET / endpoint just to see it run.
-
-- Set up Database (src/hospital/database.py) Use SQLite. 
-- Create tables for: Users (id, role, password_hash), Patients, Measurements (encrypted_blob), Logs (hash_chain).
-
-- Add basic Auth (Mock login)
-- Create a POST /login endpoint. Return a mock token based on the role (Doctor/Patient/Researcher).
-
-2. BLE - smartphone
-- Smartphone Relay (src/smartphone/main.py)
-- Run a FastAPI server on port 8001.
-
-- Create an endpoint POST /receive_ble_data. It just forwards the payload to the Hospital (http://localhost:8000/ingest).
-
-- Sensor (src/sensor/sensor.py)
-- Write a script that generates fake medical data.
-- Encrypt it using AES-GCM with a separately provisioned random key per sensor.
-- Send it via HTTP POST to the Smartphone (simulating BLE).
-
-3. Hospital Ingestion (src/hospital/main.py)
-- Create POST /ingest. Decrypt the data, check the counter (replay protection), and save it to the SQLite DB.
-- Implement the basic Hash-Chain logger here.
-
-4. Users & Access Control (RBAC)
-- Simulate Users (src/doctor/main.py & src/patient/main.py)
-Create simple Python CLI scripts that log in and request data.
-- GET /api/patient/{id} in the hospital server.
-- Security check: If a Doctor requests a patient they don't own, return 403 Forbidden. If a Researcher requests it, return only anonymized data.
-
-5. The Attacker (src/attacker/exploit.py)
-- Write a script that tries to replay an old sensor message.
-- Write a script that tries to access a doctor's data without a token.
-- Write a script that tampers with the database log directly.
-
-6. Upgrades & Docker
-- Add HTTPS (SSL)
-- Generate self-signed certificates using openssl (or mkcert).
-- Configure FastAPI/Uvicorn to run on HTTPS with TLS 1.3.
-- Dockerize : Create a Dockerfile for the Hospital, Phone, and Sensor.
--Create docker-compose.yml so you can run docker-compose up and everything spins up on one network.
-
-
 
 
 
