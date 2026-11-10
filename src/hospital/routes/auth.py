@@ -6,7 +6,7 @@ import jwt
 from ..database import engine
 from ..models import User, AuditLog
 from ..audit import log_action
-from ..dependencies import create_access_token, create_refresh_token, SECRET_KEY, ALGORITHM
+from ..dependencies import create_access_token, create_refresh_token, JWT_SECRET_KEY, JWT_ALGORITHM
 
 from ..rate_limit import limiter
 from datetime import datetime, timezone, timedelta
@@ -90,7 +90,7 @@ def login(request: Request, response: Response, body: LoginRequest):
 @router.post("/refresh")
 def refresh_token(request: RefreshRequest):
     try:
-        payload = jwt.decode(request.refresh_token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(request.refresh_token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
         if payload.get("type") != "refresh":
             raise HTTPException(status_code=401, detail="Invalid token type")
         user_id = payload.get("user_id")
