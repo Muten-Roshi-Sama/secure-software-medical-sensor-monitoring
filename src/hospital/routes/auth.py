@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request, Response
 from pydantic import BaseModel
 from sqlmodel import Session, select
 import bcrypt
@@ -7,6 +7,7 @@ from ..database import engine
 from ..models import User
 from ..audit import log_action
 from ..dependencies import create_access_token, create_refresh_token, SECRET_KEY, ALGORITHM
+from ..rate_limit import limiter
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -17,16 +18,18 @@ class LoginRequest(BaseModel):
 class RefreshRequest(BaseModel):
     refresh_token: str
 
+
 @router.post("/login")
-def login(request: LoginRequest):
+@limiter.limit("5/minute")
+def login(request: Request, response: Response, body: LoginRequest):
     with Session(engine) as session:
-        user = session.exec(select(User).where(User.username == request.username)).first()
+        user = session.exec(select(User).where(User.username == body.username)).first()
 
         # Check permissions
-        if not user or not bcrypt.checkpw(request.password.encode(), user.password_hash.encode()):
+        if not user or not bcrypt.checkpw(body.password.encode(), user.password_hash.encode()):
 
             # 1. Log failed login (user exists or not)
-            log_action(session, actor=None, actor_username=request.username,
+            log_action(session, actor=None, actor_username=body.username,
                         action="login", result="failure",
                         details="invalid credentials")
             session.commit()

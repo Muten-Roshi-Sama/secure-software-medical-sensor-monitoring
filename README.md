@@ -199,8 +199,21 @@ redis
 ```
 
 We reuse the same implementation as with Auditing :
-- create helper functions in a new file (`rate_limit.py`).
-- use them in the action functions where needed.
+
+
+#### Usage in other files
+- create base RL functions in (`rate_limit.py`).
+```python
+@router.post("/login")
+@limiter.limit("5/minute")
+def login(request: Request, body: LoginRequest):
+    ...
+```
+- Apply Rate limiting as decorators to the function, 
+- we also need to add a new argumen `LoginRequest`, so slowAPI can get the source IP (actor).
+- Note: order of decorators is important, Python applies them from the bottom-up, so Rate-limiting is first, then route registering.
+
+
 
 
 
