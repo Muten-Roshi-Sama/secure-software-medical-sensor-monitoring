@@ -5,8 +5,8 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from fastapi import FastAPI
 
-# Redis URL from env; fall back to in-memory for tests/dev
-REDIS_URL = os.getenv("REDIS_URL", "memory://")
+from src.config import REDIS_URL
+
 
 limiter = Limiter(
     key_func=get_remote_address,   # default: IP-based

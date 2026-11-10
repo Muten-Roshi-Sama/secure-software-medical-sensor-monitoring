@@ -25,8 +25,9 @@ class RefreshRequest(BaseModel):
 
 
 # ----- Rate Limiting helper -------
-LOGIN_FAILURE_WINDOW_MINUTES = 15
-LOGIN_FAILURE_THRESHOLD = 5
+from src.config import LOGIN_FAILURE_WINDOW_MINUTES, LOGIN_FAILURE_THRESHOLD
+# LOGIN_FAILURE_WINDOW_MINUTES = 15
+# LOGIN_FAILURE_THRESHOLD = 5
 
 def _count_recent_login_failures(session, username: str) -> int:
     '''count recent failures for a username by looking at the audit log
