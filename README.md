@@ -198,8 +198,6 @@ slowapi[redis]
 redis
 ```
 
-We reuse the same implementation as with Auditing :
-
 
 #### Usage in other files
 - create base RL functions in (`rate_limit.py`).
@@ -219,6 +217,13 @@ def login(request: Request, body: LoginRequest):
 
 Notes :
 - Redis will make our app scalable
+- Must change the error message aswell, if not the attackers can enumerate valid usernames which is big leakage
+
+
+Pytest:
+- SR-C1 (rate limiting on login) — two-layer defense explicitly implemented
+- SR-D1 (audit logging) — every blocked login is logged with result="denied"
+
 
 
 ---

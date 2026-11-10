@@ -4,10 +4,14 @@ from sqlmodel import Session, select
 import bcrypt
 import jwt
 from ..database import engine
-from ..models import User
+from ..models import User, AuditLog
 from ..audit import log_action
 from ..dependencies import create_access_token, create_refresh_token, SECRET_KEY, ALGORITHM
+
 from ..rate_limit import limiter
+from datetime import datetime, timezone, timedelta
+from sqlalchemy import func
+
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -19,13 +23,49 @@ class RefreshRequest(BaseModel):
     refresh_token: str
 
 
+
+# ----- Rate Limiting helper -------
+LOGIN_FAILURE_WINDOW_MINUTES = 15
+LOGIN_FAILURE_THRESHOLD = 5
+
+def _count_recent_login_failures(session, username: str) -> int:
+    '''count recent failures for a username by looking at the audit log
+    single source of truth — no separate counter table to drift from reality
+    '''
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=LOGIN_FAILURE_WINDOW_MINUTES)).isoformat()
+    return session.exec(
+        select(func.count(AuditLog.id))
+        .where(AuditLog.actor_username == username)
+        .where(AuditLog.action == "login")
+        .where(AuditLog.result == "failure")
+        .where(AuditLog.timestamp >= cutoff)
+    ).one()
+
+
+# ----------- Login() & Refresh() --------
 @router.post("/login")
-@limiter.limit("5/minute")
+@limiter.limit("10/minute")
 def login(request: Request, response: Response, body: LoginRequest):
     with Session(engine) as session:
-        user = session.exec(select(User).where(User.username == body.username)).first()
+
+        # 0. Account throttle: block botnets
+        if _count_recent_login_failures(session, body.username) >= LOGIN_FAILURE_THRESHOLD:
+
+            # note: log "denied" not "failure" - otherwise this block feeds its own counter
+            # and the account stays locked forever even after the 15 min window
+            log_action(session, actor=None, actor_username=body.username,
+                        action="login", result="denied",
+                        details="account throttled")
+            session.commit()
+
+            # Change error message, otherwise attackers can enumerate valid usernames
+            raise HTTPException(
+                status_code=429,
+                detail=f"Too many failed attempts. Try again in {LOGIN_FAILURE_WINDOW_MINUTES} minutes."
+            )
 
         # Check permissions
+        user = session.exec(select(User).where(User.username == body.username)).first()
         if not user or not bcrypt.checkpw(body.password.encode(), user.password_hash.encode()):
 
             # 1. Log failed login (user exists or not)
@@ -64,3 +104,5 @@ def refresh_token(request: RefreshRequest):
         raise HTTPException(status_code=401, detail="Refresh token expired")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid refresh token")
+
+
