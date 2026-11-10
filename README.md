@@ -168,7 +168,7 @@ Notes :
 
 
 ### Rate Limiting
-There are 2 types of attacks we need to manage : 
+There are 2 types of attacks we need to manage ([Source - Login Rate Limiting and Brute-Force Protection in FastAPI](https://dhairyasenjaliya.com/blog/fastapi-login-rate-limiting-brute-force-protection)) : 
 - **Brute force** : One IP, many passwords on one account. Solved by adding a per-account counter (e.g., 5 failures / 15 min)
 
 - **Credential stuffing** : Many IPs, one password across many accounts	Solved by adding a per-IP counter (e.g., 10 attempts / min)
@@ -176,20 +176,38 @@ There are 2 types of attacks we need to manage :
 
 #### limits implemented
 
+`/login`
+- Attack vector 1 : 
 
-|Scope	|Endpoint	|Limit	|Rationale|
-|--------|-----------|-------|---------|
-|Per IP	|POST /api/auth/login	|10 / minute	|Stops scripted floods|
-|Per account	|POST /api/auth/login	|5 failures / 15 min	|Stops targeted brute force|
-|Per IP	|POST /api/auth/refresh	|5 / minute	|Refresh tokens shouldn't be hammered|
-|Per user	|GET /api/doctor/patient/{id}/measurements	|60 / minute	|Bulk scraping|
-|Per IP	|POST /api/ingest	|120 / minute	|High volume, but bound it|
+`/refresh`
+- Attack vector: An attacker with a stolen refresh token could hammer the endpoint to mint access tokens.
+- Solution : Refresh tokens are long-lived (7 days). A legitimate user refreshes once every 15 minutes at most. There's no legitimate reason to call it more than ~4 times per hour. So 10/minute per IP is extremely generous and still blocks abuse.
 
-Note : 
-- The account counter should only increment on failed login attempts, and reset on success. 
-- Otherwise a legitimate user who fat-fingers their password twice gets penalised. 
-- The IP counter can count all attempts.
-- [Source - Login Rate Limiting and Brute-Force Protection in FastAPI](https://dhairyasenjaliya.com/blog/fastapi-login-rate-limiting-brute-force-protection)
+
+`/ingest`
+- AV1 : classic Rate limiting for DoS
+- AV2 : compromised sensor
+... ?
+
+
+`/doctor` and `/researcher`
+- AV1 :  A legitimate user (or someone who stole their token) scraping bulk patient data.
+
+|Endpoint	|IP layer	|User layer|
+|/doctor/patient/{id}/measurements	60/min (decorator, 1 line)	60/min (inline via audit log)
+|/researcher/anonymized-data	30/min	30/min
+|/doctor/patients (list)	60/min	— (list is cheap)
+based on our own estimates, can be changed
+- doctor traffic :  10-20 requests/min peak (patient chart, open patient info...)
+- researcher only load all measurements once, less requests than doctor.
+
+
+`/patient`
+- IP-only is probably enough.
+- A patient can only fetch their own data, so bulk scraping has limited value — they're already restricted by design. 
+- The IP limit from the @limiter.limit("60/minute") decorator is enough.
+
+
 
 #### Dependencies & Implementation
 add to `requirements.txt` :
@@ -290,6 +308,10 @@ Unreasonable requirements :
 1. Cryptographic Integrity: If a user tries to modify the token to change their role, the cryptographic signature breaks. The server returns 401 Unauthorized before the request even reaches the route.
 
 2. RoleChecker Class: For routes requiring specific privileges (e.g., /api/doctor/patients), the RoleChecker dependency intercepts the request. It loads the authenticated user from the database and checks the role stored there. If a patient sends their own valid JWT to a doctor's route, the RoleChecker sees "role": "patient", blocks the execution, and returns 403 Forbidden.
+
+
+### Other
+- SR-F3 (Secure server development), all secrets, cryptographic keys, and rate-limiting thresholds are externalized into `src/config.py`
 
 
 

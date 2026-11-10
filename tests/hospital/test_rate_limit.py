@@ -56,3 +56,21 @@ def test_failure_window_expires():
     """Optional: prove the window expires (needs a mock of the clock or a wait)."""
     # Skipped for now — 15-min wait is impractical in unit tests.
     # In your report, state: "window expiry is validated by manual test / logic review"
+
+
+
+def test_refresh_rate_limit():
+    # Get a valid refresh token
+    login_res = client.post("/api/auth/login", json=DOCTOR_SMITH)
+    assert login_res.status_code == 200
+    refresh_token = login_res.json()["refresh_token"]
+
+    # 10 requests pass (the limit)
+    for _ in range(10):
+        res = client.post("/api/auth/refresh", json={"refresh_token": refresh_token})
+        assert res.status_code == 200
+
+    # 11th blocked by the IP layer
+    res = client.post("/api/auth/refresh", json={"refresh_token": refresh_token})
+    assert res.status_code == 429
+    assert "Rate limit exceeded" in res.text

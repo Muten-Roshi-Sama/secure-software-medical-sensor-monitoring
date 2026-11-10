@@ -12,6 +12,12 @@ from ..rate_limit import limiter
 from datetime import datetime, timezone, timedelta
 from sqlalchemy import func
 
+from src.config import (
+    JWT_SECRET_KEY, JWT_ALGORITHM,
+    LOGIN_FAILURE_WINDOW_MINUTES, LOGIN_FAILURE_THRESHOLD,
+    RATE_LIMIT_REFRESH_PER_IP,
+)
+
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -25,10 +31,6 @@ class RefreshRequest(BaseModel):
 
 
 # ----- Rate Limiting helper -------
-from src.config import LOGIN_FAILURE_WINDOW_MINUTES, LOGIN_FAILURE_THRESHOLD
-# LOGIN_FAILURE_WINDOW_MINUTES = 15
-# LOGIN_FAILURE_THRESHOLD = 5
-
 def _count_recent_login_failures(session, username: str) -> int:
     '''count recent failures for a username by looking at the audit log
     single source of truth — no separate counter table to drift from reality
@@ -43,9 +45,9 @@ def _count_recent_login_failures(session, username: str) -> int:
     ).one()
 
 
-# ----------- Login() & Refresh() --------
+# ----------- Login ---------------
 @router.post("/login")
-@limiter.limit("10/minute")
+@limiter.limit(f"{RATE_LIMIT_REFRESH_PER_IP}/minute")
 def login(request: Request, response: Response, body: LoginRequest):
     with Session(engine) as session:
 
@@ -87,23 +89,33 @@ def login(request: Request, response: Response, body: LoginRequest):
             "role": user.role
         }
 
+
+
+# ----------- Refresh --------------
 @router.post("/refresh")
-def refresh_token(request: RefreshRequest):
+@limiter.limit(f"{RATE_LIMIT_REFRESH_PER_IP}/minute")
+def refresh_token(request: Request, response: Response, body: RefreshRequest):
     try:
-        payload = jwt.decode(request.refresh_token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+        payload = jwt.decode(body.refresh_token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
         if payload.get("type") != "refresh":
             raise HTTPException(status_code=401, detail="Invalid token type")
         user_id = payload.get("user_id")
+
         with Session(engine) as session:
             user = session.get(User, user_id)
             if not user:
                 raise HTTPException(status_code=401, detail="User not found")
+
             log_action(session, actor=user, action="token_refresh", result="success")
             session.commit()
             return {"access_token": create_access_token(user.id, user.role), "token_type": "bearer"}
+    
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Refresh token expired")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid refresh token")
 
 
+
+
+### end
