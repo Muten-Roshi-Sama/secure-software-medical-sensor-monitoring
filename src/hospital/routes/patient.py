@@ -4,6 +4,7 @@ from sqlmodel import Session, select
 from ..database import engine
 from ..models import User, Sensor, Measurement
 from ..dependencies import RoleChecker
+from ..audit import log_audit_event
 
 router = APIRouter(prefix="/api/patient", tags=["Patient"])
 require_patient = RoleChecker(["patient"])
@@ -17,11 +18,14 @@ def get_my_measurements(current_user: User = Depends(require_patient)):
         sensor_ids = [s.id for s in sensors]
         
         if not sensor_ids:
+            log_audit_event(current_user.username, "READ_OWN_MEASUREMENTS", "/api/patient/me/measurements", 200, "No sensors")
             return {"measurements": []}
             
         measurements = session.exec(
             select(Measurement).where(Measurement.sensor_id.in_(sensor_ids))
         ).all()
+
+        log_audit_event(current_user.username, "READ_OWN_MEASUREMENTS", "/api/patient/me/measurements", 200, f"Records: {len(measurements)}")
         
         return {
             "patient_id": current_user.id,
