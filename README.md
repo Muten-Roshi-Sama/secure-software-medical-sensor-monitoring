@@ -218,6 +218,41 @@ Notes :
 
 
 
+### Rate limiting
+This integration reuses Vass's SlowAPI limits and account throttle. It keeps
+main's directory layout, database path and clients, plus the earlier mTLS and
+audit transaction fixes. There is one IP limiter, with these default budgets:
+
+| Endpoint | Requests per IP per minute |
+| --- | --- |
+| `POST /api/auth/login` | 10 |
+| `POST /api/auth/refresh` | 10 |
+| `GET /api/doctor/patients` | 60 |
+| `GET /api/doctor/patient/{patient_id}/measurements` | 60 |
+| `GET /api/researcher/anonymized-data` | 30 |
+
+Each endpoint has its own fixed window. Changing a patient ID does not create
+a new budget. Different IPs have separate budgets; users sharing an IP share
+its endpoint budget. Login, roles and patient permissions remain required.
+
+Login also blocks a username after five failed attempts within 15 minutes,
+even when the attempts come from different IPs. It reads the existing audit
+log instead of keeping a second account counter. A login lock protects the
+check through the committed result. Denials do not extend the waiting time.
+Both limit types return 429 with `Retry-After` in seconds and log the denial.
+
+Thresholds are configured in `src/hospital/config.py` using the existing
+`RATE_LIMIT_*`, `LOGIN_FAILURE_THRESHOLD` and `LOGIN_FAILURE_WINDOW_MINUTES`
+environment variables. `REDIS_URL` defaults to `memory://`, so the demo needs
+no Redis server. Run one server process: the IP counters, login lock and audit
+lock are local to that process. Redis can share IP counters, but does not make
+the account check or audit transaction safe across multiple processes.
+
+The tests force in-memory IP counters and use temporary databases. Run
+`pytest tests/ -q` for the combined suite. The rate-limit tests check real
+expiry using a controlled clock, concurrent requests, separate client budgets
+and audit entries; they do not wait for real 15-minute windows.
+
 ### 2. Doctor API
 Doctor can only access data for patients explicitly assigned to them in the database.
 
@@ -267,7 +302,7 @@ Run the simulation (sends data to the running server):
 
 TODO :
 - External audit checkpoints and write-once storage (SR-D2)
-- Rate Limiting (SR-E1)
+- Rate limiting across multiple server processes (SR-E1)
 - Data Ingestion Endpoint (SR-A1, SR-A2, SR-A3)
 - Smartphone transport (SR-A6): separate smartphone branch
 - Database rollback/deletion and user/assignment-table integrity.
@@ -287,7 +322,7 @@ python src/doctor/main.py
 ## TODO (Remaining)
 Requirements :
 - Audit Logging (SR-D2): External checkpoints and write-once storage.
-- Rate Limiting (SR-E1): Protect login endpoint from brute force.
+- Rate Limiting (SR-E1): Coordinate account limits across multiple server processes.
 - Secure Transport (SR-A6): HTTPS / TLS configuration.
 - Attacker Scripts: Write /attacker/main.py to demo negative scenarios live.
 
