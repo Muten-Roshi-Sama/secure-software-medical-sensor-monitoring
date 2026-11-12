@@ -49,6 +49,14 @@ class Sensor(SQLModel, table=True):
     patient: Optional[User] = Relationship(back_populates="sensors")
     measurements: List["Measurement"] = Relationship(back_populates="sensor")
 
+class SensorReplayState(SQLModel, table=True):
+    __tablename__ = "sensor_replay_state"
+
+    sensor_id: int = Field(foreign_key="sensors.id", primary_key=True)
+    last_counter: int = Field(default=0, ge=0, le=2**63 - 1)
+    key_fingerprint: str = Field(min_length=64, max_length=64)
+
+
 class DoctorPatientLink(SQLModel, table=True):
     __tablename__ = "doctor_patient_list"
 

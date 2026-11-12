@@ -206,7 +206,7 @@ def test_mtls_preserves_doctor_patient_permissions(https_client, get_user_id):
 
 
 def test_demo_certificates_are_short_lived(certificates):
-    for name in ("hospital", "doctor", "researcher"):
+    for name in ("hospital", "doctor", "researcher", "smartphone"):
         certificate = x509.load_pem_x509_certificate((certificates / f"{name}.crt").read_bytes())
         lifetime = certificate.not_valid_after_utc - certificate.not_valid_before_utc
         assert timedelta(0) < lifetime <= timedelta(days=1)

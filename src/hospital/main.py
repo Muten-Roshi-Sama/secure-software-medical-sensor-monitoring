@@ -3,7 +3,7 @@ import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, HTTPException, APIRouter
 from .database import init_db_and_seed, drop_db, seed_db
-from .routes import auth, doctor, patient, researcher
+from .routes import auth, doctor, patient, researcher, ingest
 from .rate_limit import register_rate_limiting
 
 @asynccontextmanager
@@ -20,6 +20,7 @@ app.include_router(auth.router)
 app.include_router(doctor.router)
 app.include_router(patient.router)
 app.include_router(researcher.router)
+app.include_router(ingest.router)
 
 # ================== Dev Router ============================
 @app.get("/")

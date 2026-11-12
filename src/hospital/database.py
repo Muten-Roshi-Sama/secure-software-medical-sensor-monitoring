@@ -4,7 +4,7 @@ import bcrypt # NEW IMPORT
 from sqlmodel import Session, create_engine, select
 from .models import User, Sensor, DoctorPatientLink, SQLModel
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "hospital.db")
+DB_PATH = os.getenv("HOSPITAL_DB_PATH", os.path.join(os.path.dirname(__file__), "hospital.db"))
 SEED_FILE_PATH = os.path.join(os.path.dirname(__file__), "../../data/seed.json")
 engine = create_engine(f"sqlite:///{DB_PATH}")
 
@@ -12,9 +12,10 @@ def drop_db():
     SQLModel.metadata.drop_all(engine)
     print("[!] Database dropped.")
 
-def seed_db():
-    SQLModel.metadata.create_all(engine)
-    with Session(engine) as session:
+def seed_db(db_engine=None):
+    db_engine = db_engine if db_engine is not None else engine
+    SQLModel.metadata.create_all(db_engine)
+    with Session(db_engine) as session:
         if session.exec(select(User)).first():
             return
 

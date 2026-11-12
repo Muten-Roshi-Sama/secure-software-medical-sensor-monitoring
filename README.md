@@ -32,8 +32,8 @@
 ├── /doctor                  # CLI Client: Logs in and fetches patient data
 ├── /researcher              # CLI Client.
 ├── /sensor
-│   └── simulate_ingest.py   # Simulates the sensor encrypting and sending data
-├── /smartphone              # TODO : Emulates untrusted relay
+│   └── main.py              # Encrypts and sends one simulated measurement
+├── /smartphone              # Forwards ciphertext to hospital over mTLS
 └── /hospital
     ├── main.py              # FastAPI entry point & Lifespan
     ├── database.py          # SQLite engine & seeding logic
@@ -103,7 +103,7 @@ SQLite remains local and needs no TLS.
 This covers local mTLS checks for the portal/client transport part of SR-A7,
 not full SR-A7 compliance or network segmentation. Production CA management,
 automated renewal/revocation and deployment verification are not implemented.
-SR-A6 belongs to the separate smartphone branch and is not integrated here.
+The local sensor/relay flow is described in section 5 below.
 
 ### Pytest
 ```bash
@@ -230,6 +230,7 @@ audit transaction fixes. There is one IP limiter, with these default budgets:
 | `GET /api/doctor/patients` | 60 |
 | `GET /api/doctor/patient/{patient_id}/measurements` | 60 |
 | `GET /api/researcher/anonymized-data` | 30 |
+| `POST /ingest` | 60 |
 
 Each endpoint has its own fixed window. Changing a patient ID does not create
 a new budget. Different IPs have separate budgets; users sharing an IP share
@@ -294,17 +295,87 @@ pytest tests/hospital/routes/test_patient.py -v
 ```
 
 
-### 5. TODO: Data Ingestion (Sensor Simulation)
-The smartphone relays opaque ciphertext. The hospital decrypts it using a shared AES-GCM key (SR-A1, SR-A2, SR-A3).
+### 5. Sensor ingestion through the smartphone
 
-Run the simulation (sends data to the running server):
+This selectively reuses the protocol, sensor and relay from `victor/smartphone-ble`.
+The sensor encrypts `sensor_type`, `value` and Unix `measured_at` with AES-256-GCM
+and a separate key per sensor. It sends `sensor_id`, `counter`, `nonce` and
+`ciphertext` to the phone. Sensor ID and counter are authenticated too.
+The sensor saves each counter before encryption, even if delivery later fails.
+Never restore an old counter with the same key.
 
+Sensor to smartphone is **local HTTP simulating BLE**, not real Bluetooth.
+The smartphone forwards the ciphertext over mTLS with its own client certificate;
+it has no sensor key. Hospital checks authentication, registered sensor type,
+timestamp and the persisted replay counter. It derives patient ownership from
+the registered sensor. No patient ID is accepted from the message.
 
-TODO :
+Hospital takes the shared audit lock before its SQLite write transaction.
+`log_action()` makes the only commit: measurement, research row, replay counter
+and audit entry commit or roll back together. Only after commit does hospital
+return a receipt whose MAC the sensor verifies. Replays return 409; changed
+messages return 401. The existing limiter allows 60 ingest requests per IP per
+minute, shared by sensors behind that relay. A 429 and its `Retry-After` pass
+through the phone. Run **one hospital process** for audit-chain coordination.
+
+**Storage encryption is not implemented in this integration.** Hospital stores
+verified values in main's existing plaintext format; the current doctor client
+reads them through the unchanged login and patient permissions.
+
+PowerShell, from the repository root with the existing virtualenv active:
+
+```powershell
+# Terminal 1: create fresh temporary data, keys and certificates.
+$demo = Join-Path $env:TEMP ("hospital-relay-" + [guid]::NewGuid().ToString("N"))
+python -m src.hospital.sensor_keys $demo
+python -m src.hospital.generate_demo_certs "$demo/tls"
+$demo  # Copy this path to the other terminals.
+$env:HOSPITAL_DB_PATH = "$demo/hospital.db"
+$env:HOSPITAL_SENSOR_KEYS = "$demo/sensor-keys.json"
+$env:ENV = "production"
+python -m uvicorn src.hospital.main:app --host 127.0.0.1 --port 8000 --ssl-keyfile "$demo/tls/hospital.key" --ssl-certfile "$demo/tls/hospital.crt" --ssl-ca-certs "$demo/tls/ca.crt" --ssl-cert-reqs 2
+```
+
+Provisioning refuses an existing directory and creates no measurements. It uses
+the existing seed accounts and assignments in a new database. Keep the hospital
+key file on hospital and give each sensor only its own state file. Demo files
+share your local OS account; this is not deployment isolation.
+
+```powershell
+# Terminal 2: forward encrypted messages; use the path printed above.
+$demo = '<path from terminal 1>'
+$env:HOSPITAL_TLS_DIR = "$demo/tls"
+$env:HOSPITAL_URL = "https://localhost:8000/ingest"
+python -m uvicorn src.smartphone.main:app --host 127.0.0.1 --port 8001
+```
+
+```powershell
+# Terminal 3: send once, then read through the existing doctor client.
+$demo = '<path from terminal 1>'
+python -m src.sensor.main --state "$demo/sensor/sensor-abc-123.sqlite3"
+$env:HOSPITAL_TLS_DIR = "$demo/tls"
+python -m src.doctor.main
+```
+
+The sensor prints `Hospital receipt verified` and `status=stored`. In the doctor
+client, press Enter twice for the seed account `dr_smith`; the new numeric
+measurement appears under `patient_john`. Each sensor command sends one new
+measurement. Stop each server with Ctrl+C. To repeat with the same data, retain
+both the database and sensor state; certificate renewal uses a new directory.
+
+```powershell
+python -m pytest tests/ -q
+```
+
+Tests use temporary databases, keys and certificates. They cover the existing
+hospital behavior, persistent sensor counters, modified messages, concurrent
+replays, atomic rollback, and the real mTLS sensor/relay/doctor flow.
+
+Remaining work:
 - External audit checkpoints and write-once storage (SR-D2)
 - Rate limiting across multiple server processes (SR-E1)
-- Data Ingestion Endpoint (SR-A1, SR-A2, SR-A3)
-- Smartphone transport (SR-A6): separate smartphone branch
+- Encryption of stored measurement values
+- Real BLE transport
 - Database rollback/deletion and user/assignment-table integrity.
 ### x. Doctor CLI (For Presentation)
 To demonstrate the live flow, you can run the interactive Doctor CLI:
@@ -323,7 +394,7 @@ python src/doctor/main.py
 Requirements :
 - Audit Logging (SR-D2): External checkpoints and write-once storage.
 - Rate Limiting (SR-E1): Coordinate account limits across multiple server processes.
-- Secure Transport (SR-A6): HTTPS / TLS configuration.
+- Secure Transport (SR-A6): deployment certificate management and real BLE.
 - Attacker Scripts: Write /attacker/main.py to demo negative scenarios live.
 
 Presentation :
@@ -424,7 +495,7 @@ Create simple Python CLI scripts that log in and request data.
 
 6. Upgrades & Docker
 - Hospital portal/client mTLS (SR-A7): see the local setup above.
-- Smartphone transport (SR-A6) remains separate.
+- Smartphone transport (SR-A6): local mTLS relay; BLE is simulated.
 - Dockerize : Create a Dockerfile for the Hospital, Phone, and Sensor.
 -Create docker-compose.yml so you can run docker-compose up and everything spins up on one network.
 

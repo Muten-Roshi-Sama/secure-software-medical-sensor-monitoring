@@ -8,15 +8,16 @@ from sqlmodel import Session, select
 from .database import engine
 from .models import AuditLog, User
 
-# Protect the full audit transaction within this server process.
-_audit_lock = threading.Lock()
+# Ingest takes this before its database write; log_action takes it again.
+# This protects the full transaction within one server process.
+audit_lock = threading.RLock()
 
 ZERO_HASH = "0" * 64
 
 def _write_log(session: Session, *, actor: Optional[User], actor_username: Optional[str],
                action: str, resource_type: Optional[str], resource_id: Optional[int],
                result: str, details: Optional[str]) -> AuditLog:
-    with _audit_lock:
+    with audit_lock:
         last = session.exec(select(AuditLog).order_by(AuditLog.id.desc())).first()
         prev_hash = last.entry_hash if last else ZERO_HASH
 
@@ -49,7 +50,11 @@ def _write_log(session: Session, *, actor: Optional[User], actor_username: Optio
             entry_hash=entry_hash,
         )
         session.add(log)
-        session.commit()  # Keep the lock until the entry is visible to other sessions.
+        try:
+            session.commit()  # Keep the lock until all pending changes are visible.
+        except Exception:
+            session.rollback()  # Clear a failed commit before releasing the lock.
+            raise
         return log
 
 def log_action(session: Session, *, actor: Optional[User] = None, actor_username: Optional[str] = None,
