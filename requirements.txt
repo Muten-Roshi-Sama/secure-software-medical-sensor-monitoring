@@ -16,6 +16,9 @@ passlib[argon2]
 bcrypt
 pyjwt
 
+# ---- Rate Limiting ----
+slowapi
+redis
 
 # ----- Testing suite -----
 pydantic

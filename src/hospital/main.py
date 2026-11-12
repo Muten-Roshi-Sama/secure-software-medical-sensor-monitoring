@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, HTTPException, APIRouter
 from .database import init_db_and_seed, drop_db, seed_db
 from .routes import auth, doctor, patient, researcher
+from .rate_limit import register_rate_limiting
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -13,6 +14,7 @@ async def lifespan(app: FastAPI):
 
 # --------------------------------------------------------------
 app = FastAPI(title="Hospital Secure Server", lifespan=lifespan)
+register_rate_limiting(app)
 
 app.include_router(auth.router)
 app.include_router(doctor.router)
@@ -46,5 +48,16 @@ def dev_reset_database():
     drop_db()
     seed_db()
     return {"message": "Database reset (dropped and re-seeded)."}
+
+
+# Log chain verification
+from .audit import verify_log_chain
+@dev_router.get("/audit/verify")
+def dev_audit_verify():
+    ok, message = verify_log_chain()
+    return {"ok": ok, "message": message}
+
+
+
 
 app.include_router(dev_router)

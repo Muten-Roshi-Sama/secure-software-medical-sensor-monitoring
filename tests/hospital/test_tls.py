@@ -9,10 +9,14 @@ import pytest
 import requests
 import uvicorn
 from cryptography import x509
+from sqlmodel import Session, select
 
 from src.doctor import main as doctor_client
+from src.hospital.audit import verify_log_chain
+from src.hospital.database import engine
 from src.hospital.generate_demo_certs import generate_certificates
 from src.hospital.main import app
+from src.hospital.models import AuditLog
 from tests.hospital.conftest import DOCTOR_HOUSE, DOCTOR_SMITH, PATIENT_JOHN, RESEARCHER_ALICE
 
 
@@ -97,6 +101,37 @@ def test_https_researcher_endpoint(https_client, certificates):
     )
     assert response.status_code == 200
     assert response.json()["total_records"] == 2
+
+
+def test_mtls_authorized_read_is_logged(https_client, get_user_id):
+    url, session = https_client
+    login = session.post(f"{url}/api/auth/login", json=DOCTOR_SMITH, timeout=5)
+    assert login.status_code == 200
+    patient_id = get_user_id("patient_john")
+    doctor_id = get_user_id("dr_smith")
+    statement = select(AuditLog).where(
+        AuditLog.action == "read_measurements", AuditLog.resource_id == patient_id,
+    ).order_by(AuditLog.id)
+    with Session(engine) as db:
+        before = len(db.exec(statement).all())
+
+    response = session.get(
+        f"{url}/api/doctor/patient/{patient_id}/measurements",
+        headers={"Authorization": f"Bearer {login.json()['access_token']}"}, timeout=5,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["patient_id"] == patient_id
+    assert any(item["value"] == "Heart Rate 85" for item in response.json()["measurements"])
+    with Session(engine) as db:
+        entries = db.exec(statement).all()
+        assert len(entries) == before + 1
+        assert entries[-1].actor_id == doctor_id
+        assert entries[-1].actor_username == "dr_smith"
+        assert entries[-1].resource_type == "patient"
+        assert entries[-1].result == "success"
+    ok, message = verify_log_chain()
+    assert ok, message
 
 
 def test_doctor_rejects_untrusted_certificate(https_client, untrusted_certificates, monkeypatch):

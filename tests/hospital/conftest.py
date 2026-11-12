@@ -1,3 +1,9 @@
+# tests/hospital/conftest.py
+import os
+
+# Never reset counters in a real Redis server during tests.
+os.environ["REDIS_URL"] = "memory://"
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
@@ -5,6 +11,7 @@ from sqlmodel import Session, select
 from src.hospital.main import app
 from src.hospital.database import drop_db, seed_db, engine
 from src.hospital.models import Sensor, Measurement, User, AnonymMeasurement
+from src.hospital.rate_limit import limiter
 
 client = TestClient(app)
 
@@ -23,6 +30,7 @@ def setup_database():
     
     # Add dummy data for testing
     with Session(engine) as session:
+
         # 1. Seed raw measurement for Doctor/Patient tests
         sensor = session.exec(select(Sensor).where(Sensor.sensor_uuid == "sensor-abc-123")).first()
         if sensor:
@@ -57,3 +65,11 @@ def get_user_id():
             user = session.exec(select(User).where(User.username == username)).first()
             return user.id
     return _get_id
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiter():
+    """Give every test its own IP budgets."""
+    limiter.reset()
+    yield
+    limiter.reset()
