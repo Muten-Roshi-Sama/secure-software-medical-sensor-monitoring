@@ -170,7 +170,8 @@ pytest tests/hospital/routes/test_patient.py -v
 
 
 TODO :
-- Audit Logging (SR-D1, SR-D2)
+- Audit Logging (SR-D1, SR-D2) 
+### ce que ta a faire 
 - Rate Limiting (SR-E1)
 - Data Ingestion Endpoint (SR-A1, SR-A2, SR-A3)
 - Secure Transport (HTTPS / TLS) (SR-A6)
@@ -178,7 +179,8 @@ TODO :
 - use /doctor, /researcher... to add a small script/UI to show the flow of each user for the presentation
 - use /attacker to add small scripts that try to break (can basically reuse pytests).
 
-- Dockerization
+- Dockerization 
+### IA 
 
 
 Unreasonable requirements :

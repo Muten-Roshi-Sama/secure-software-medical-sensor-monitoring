@@ -74,3 +74,16 @@ class AnonymMeasurement(SQLModel, table=True):
     value: str
     # Same fix here
     recorded_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class AuditLog(SQLModel, table=True):
+    __tablename__ = "audit_logs"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    actor: str = Field(index=True)       # ex: "dr_smith", "anonymous"
+    action: str = Field(index=True)      # ex: "LOGIN_SUCCESS", "RBAC_DENIED"
+    resource: str                        # ex: "/api/doctor/patients"
+    status: int                          # ex: 200, 401, 403
+    details: str = Field(default="")
+    prev_hash: str                       # Hash SHA-256 du log précédent
+    curr_hash: str                       # Hash SHA-256 de ce log

@@ -2,7 +2,7 @@ import json
 import os
 import bcrypt # NEW IMPORT
 from sqlmodel import Session, create_engine, select
-from .models import User, Sensor, DoctorPatientLink, SQLModel
+from .models import User, Sensor, DoctorPatientLink, Measurement, AnonymMeasurement, AuditLog, SQLModel
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "hospital.db")
 SEED_FILE_PATH = os.path.join(os.path.dirname(__file__), "../../data/seed.json")
