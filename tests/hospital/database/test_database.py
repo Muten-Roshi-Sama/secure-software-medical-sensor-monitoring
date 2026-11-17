@@ -3,7 +3,7 @@ from sqlalchemy import inspect
 from sqlmodel import SQLModel, Session, create_engine, select
 from src.hospital import database
 from src.hospital.database import engine
-from src.hospital.models import AuditLog, User, Sensor, DoctorPatientLink, Measurement, AnonymMeasurement
+from src.hospital.database import User, Sensor, DoctorPatientLink
 
 def test_db_seeding():
     with Session(engine) as session:

@@ -18,7 +18,31 @@
 ### Project Structure
 ```bash
 /data
+├── hospital.db              # SQLite database (auto-created, gitignored)
 └── seed.json                # Initial users, sensors, and assignments
+
+/scripts
+└── demo_audit.py            # Manual demo: exercises every audit path live
+
+/src
+└── /hospital
+    ├── config.py            # Centralized config (env-var driven, 12-factor)
+    ├── main.py              # FastAPI entry point & Lifespan
+    │
+    ├── /database            # Persistence layer
+    │   ├── database.py      # Engine, seed_db, drop_db, init
+    │   └── models.py        # SQLModel tables (User, Sensor, Measurement, AuditLog…)
+    │
+    ├── /security            # Security-critical code (isolated for auditability)
+    │   ├── dependencies.py  # JWT validation & RoleChecker
+    │   ├── audit.py         # Hash-chain logging + verification
+    │   └── rate_limit.py    # SlowAPI limiter + 429 audit handler
+    │
+    └── /routes              # HTTP surface (thin controllers)
+        ├── auth.py          # Login & Refresh (rate limited, account throttle)
+        ├── doctor.py        # Doctor endpoints (RBAC + object-level auth)
+        ├── patient.py       # Patient endpoints (/me)
+        └── researcher.py    # Researcher endpoints (anonymized data)
 
 /tests
 └── /hospital
@@ -52,6 +76,12 @@ pytest.ini                   # Fixes module import paths
 requirements.txt
 README.md
 ```
+
+### Architectural layers
+The hospital server is split into three layers, which keeps security-critical code in one auditable place:
+- **`database/`** — persistence only. No auth, no HTTP logic.
+- **`security/`** — every enforcement point (JWT, RBAC, audit, rate limit) lives here.
+- **`routes/`** — HTTP surface. Thin controllers that call into the two layers above.
 
 
 
@@ -200,19 +230,28 @@ pytest tests/hospital/routes/test_auth.py -v
 ### Audit logging
 Goal: Create a tamper-evident SHA-256 hash chain where every entry contains `H(prev_hash || entry_data)`. Verification detects changed entries and broken links; deleting the end of the chain needs an external checkpoint to detect.
 
-The routes log successful and failed logins, successful token refreshes, invalid access tokens, data reads and role/patient access denials. Entries record the actor, action and result without storing passwords or tokens. In `src/hospital/audit.py`, reusable functions write entries and verify the chain. TLS handshake failures happen before the API and are not recorded here.
+The system creates a log of every action taken by any actor, including its results, parameters, and the identity of the actor. 
+
+In `src/hospital/audit.py`, we define reusable functions to write to the log table and verify the hash chain's integrity.
 
 
 
 #### Usage in other files
-- Call `log_action(...)` inside the same `with Session(engine)` block after the database operation. It commits the audit entry and any pending changes together; do not commit separately.
-- One process-wide lock protects reading the previous hash, adding the entry and committing. Run one server process, as in the start command above. Multiple workers or other database writers need database-level coordination before this guarantee can be extended to them.
+- For every action that needs to be logged, the pattern is to call `log_action(...)` inside the same `with Session(engine)` block as the database operation, then commit (ensuring atomicity).
 - For denials, use `log_denial()` and then raise the HTTP exception.
 - `log_action` also accepts anonymous actions such as failed logins. `log_denial` requires an authenticated `User` object and is used inside `RoleChecker` and object-level authorization checks.
 
 
 
-`GET /api/dev/audit/verify` checks the chain. Like the other dev routes, it is disabled when `ENV=production`.
+Added a dev route to verify the log chain integrity in `/hospital/main.py`
+```bash
+# Consult to see logs IRT :
+http://127.0.0.1:8000/api/dev/audit
+
+# Run manual demo script
+curl -X POST http://127.0.0.1:8000/api/dev/reset
+python scripts/demo_audit.py
+```
 
 Pytest:
 - `test_login_writes_audit_entry`: Successful logins are logged (Validates SR-D1).
@@ -238,46 +277,94 @@ pytest tests/hospital -q
 Notes :
 - The dev `/reset` endpoint wipes the audit log. That's intentional for development. In production, audit logs would live in a separate, write-once store.
 - Log chain verification is done using the dev routes. In production, this endpoint would be restricted to administrators or an external monitoring service.
-- Known Limitation (SR-D2): No periodic checkpoints/signing. In production, you would sign the chain head every N minutes with a key stored in an HSM and publish it to an external trust domain (WORM storage) to prevent truncation attacks.
+- Known Limitation (SR-D2): No periodic checkpoints/signing. In production, we would sign the chain head every N minutes with a key stored in an HSM and publish it to an external trust domain (WORM storage) to prevent truncation attacks.
 
 
 
-### Rate limiting
-This integration reuses Vass's SlowAPI limits and account throttle. It keeps
-main's directory layout, database path and clients, plus the earlier mTLS and
-audit transaction fixes. There is one IP limiter, with these default budgets:
 
-| Endpoint | Requests per IP per minute |
-| --- | --- |
-| `POST /api/auth/login` | 10 |
-| `POST /api/auth/refresh` | 10 |
-| `GET /api/doctor/patients` | 60 |
-| `GET /api/doctor/patient/{patient_id}/measurements` | 60 |
-| `GET /api/researcher/anonymized-data` | 30 |
 
-Each endpoint has its own fixed window. Changing a patient ID does not create
-a new budget. Different IPs have separate budgets; users sharing an IP share
-its endpoint budget. Login, roles and patient permissions remain required.
 
-Login also blocks a username after five failed attempts within 15 minutes,
-even when the attempts come from different IPs. It reads the existing audit
-log instead of keeping a second account counter. A login lock protects the
-check through the committed result. Denials do not extend the waiting time.
-Both limit types return 429 with `Retry-After` in seconds and log the denial.
 
-Thresholds are configured in `src/hospital/config.py` using the existing
-`RATE_LIMIT_*`, `LOGIN_FAILURE_THRESHOLD` and `LOGIN_FAILURE_WINDOW_MINUTES`
-environment variables. `REDIS_URL` defaults to `memory://`, so the demo needs
-no Redis server. Run one server process: the IP counters, login lock and audit
-lock are local to that process. Redis can share IP counters, but does not make
-the account check or audit transaction safe across multiple processes.
+### Rate Limiting
+There are 2 types of attacks we need to manage ([Source - Login Rate Limiting and Brute-Force Protection in FastAPI](https://dhairyasenjaliya.com/blog/fastapi-login-rate-limiting-brute-force-protection)) : 
+- **Brute force** : One IP, many passwords on one account. Solved by adding a per-account counter (e.g., 5 failures / 15 min)
 
-The tests force in-memory IP counters and use temporary databases. Run
-`pytest tests/ -q` for the combined suite. The rate-limit tests check real
-expiry using a controlled clock, concurrent requests, separate client budgets
-and audit entries; they do not wait for real 15-minute windows.
+- **Credential stuffing** : Many IPs, one password across many accounts	Solved by adding a per-IP counter (e.g., 10 attempts / min)
 
-### 2. Doctor API
+
+#### limits implemented
+
+`/login`
+- Attack vector 1 : 
+
+`/refresh`
+- Attack vector: An attacker with a stolen refresh token could hammer the endpoint to mint access tokens.
+- Solution : Refresh tokens are long-lived (7 days). A legitimate user refreshes once every 15 minutes at most. There's no legitimate reason to call it more than ~4 times per hour. So 10/minute per IP is extremely generous and still blocks abuse.
+
+
+`/ingest`
+- AV1 : classic Rate limiting for DoS
+- AV2 : compromised sensor
+... ?
+
+
+`/doctor` and `/researcher`
+- AV1 :  A legitimate user (or someone who stole their token) scraping bulk patient data.
+
+|Endpoint	|IP layer	|User layer|
+|/doctor/patient/{id}/measurements	60/min (decorator, 1 line)	60/min (inline via audit log)
+|/researcher/anonymized-data	30/min	30/min
+|/doctor/patients (list)	60/min	— (list is cheap)
+based on our own estimates, can be changed
+- doctor traffic :  10-20 requests/min peak (patient chart, open patient info...)
+- researcher only load all measurements once, less requests than doctor.
+
+
+`/patient`
+- IP-only is probably enough.
+- A patient can only fetch their own data, so bulk scraping has limited value — they're already restricted by design. 
+- The IP limit from the @limiter.limit("60/minute") decorator is enough.
+
+
+
+#### Dependencies & Implementation
+add to `requirements.txt` :
+```bash
+slowapi[redis]
+redis
+```
+
+
+#### Usage in other files
+- create base RL functions in (`rate_limit.py`).
+```python
+@router.post("/login")
+@limiter.limit("5/minute")
+def login(request: Request, body: LoginRequest):
+    ...
+```
+- Apply Rate limiting as decorators to the function, 
+- we also need to add a new argumen `LoginRequest`, so slowAPI can get the source IP (actor).
+- Note: order of decorators is important, Python applies them from the bottom-up, so Rate-limiting is first, then route registering.
+
+
+
+
+
+Notes :
+- Redis will make our app scalable
+- Must change the error message aswell, if not the attackers can enumerate valid usernames which is big leakage
+
+
+Pytest:
+- SR-C1 (rate limiting on login) — two-layer defense explicitly implemented
+- SR-D1 (audit logging) — every blocked login is logged with result="denied"
+
+
+
+---
+
+### ACL - Doctor API
 Doctor can only access data for patients explicitly assigned to them in the database.
 
 pytest:
@@ -290,7 +377,7 @@ pytest:
 pytest tests/hospital/routes/test_doctor.py -v
 ```
 
-### 3. Researcher API
+### ACL - Researcher API
 Researchers can access a separate dataset without direct patient or sensor IDs.
 Individual values and timestamps remain visible; this does not establish
 anonymity against re-identification using other information.
@@ -304,7 +391,7 @@ pytest:
 pytest tests/hospital/routes/test_researcher.py -v
 ```
 
-### 4. Patient API
+### ACL - Patient API
 Patient API is minimal by design. It only allows patients to view their own medical measurements. 
 -> aka smartphone can consult its own metrics.
 
@@ -329,6 +416,9 @@ TODO :
 - Rate limiting across multiple server processes (SR-E1)
 - Data Ingestion Endpoint (SR-A1, SR-A2, SR-A3)
 - Smartphone transport (SR-A6): separate smartphone branch
+
+- Broader account and network rate limiting (SR-E1); the relay already has body,
+  response, deadline and concurrency limits.
 - Database rollback/deletion and user/assignment-table integrity.
 ### x. Doctor CLI (For Presentation)
 To demonstrate the live flow, you can run the interactive Doctor CLI:
@@ -352,7 +442,7 @@ Requirements :
 
 Presentation :
 - use /doctor, /researcher... to add a small script/UI to show the flow of each user for the presentation
-- use /attacker to add small scripts that try to break (can basically reuse pytests).
+- use /attacker to add small scripts that try to break (reuse pytests but add visual).
 
 
 
@@ -385,6 +475,10 @@ Dockerization:
 2. RoleChecker Class: For routes requiring specific privileges (e.g., /api/doctor/patients), the RoleChecker dependency intercepts the request. It loads the authenticated user from the database and checks the role stored there. If a patient sends their own valid JWT to a doctor's route, the RoleChecker sees "role": "patient", blocks the execution, and returns 403 Forbidden.
 
 
+### Other
+- SR-F3 (Secure server development), all secrets, cryptographic keys, and rate-limiting thresholds are externalized into `src/config.py`
+
+
 
 ---
 ### Dev changelog
@@ -407,50 +501,6 @@ Dockerization:
 
 
 
-
-### Original implementation plan (historical; use the quickstart above)
-
-1. Hospital Server
-- Set up FastAPI in src/hospital/main.py
-- Create a basic GET / endpoint just to see it run.
-
-- Set up Database (src/hospital/database.py) Use SQLite. 
-- Create tables for: Users (id, role, password_hash), Patients, Measurements (encrypted_blob), Logs (hash_chain).
-
-- Add basic Auth (Mock login)
-- Create a POST /login endpoint. Return a mock token based on the role (Doctor/Patient/Researcher).
-
-2. BLE - smartphone
-- Smartphone Relay (src/smartphone/main.py)
-- Run a FastAPI server on port 8001.
-
-- Create an endpoint POST /receive_ble_data. It just forwards the payload to the Hospital (http://localhost:8000/ingest).
-
-- Sensor (src/sensor/sensor.py)
-- Write a script that generates fake medical data.
-- Encrypt it using AES-GCM with a separately provisioned random key per sensor.
-- Send it via HTTP POST to the Smartphone (simulating BLE).
-
-3. Hospital Ingestion (src/hospital/main.py)
-- Create POST /ingest. Decrypt the data, check the counter (replay protection), and save it to the SQLite DB.
-- Implement the basic Hash-Chain logger here.
-
-4. Users & Access Control (RBAC)
-- Simulate Users (src/doctor/main.py & src/patient/main.py)
-Create simple Python CLI scripts that log in and request data.
-- GET /api/patient/{id} in the hospital server.
-- Security check: If a Doctor requests a patient they don't own, return 403 Forbidden. If a Researcher requests it, return only anonymized data.
-
-5. The Attacker (src/attacker/exploit.py)
-- Write a script that tries to replay an old sensor message.
-- Write a script that tries to access a doctor's data without a token.
-- Write a script that tampers with the database log directly.
-
-6. Upgrades & Docker
-- Hospital portal/client mTLS (SR-A7): see the local setup above.
-- Smartphone transport (SR-A6) remains separate.
-- Dockerize : Create a Dockerfile for the Hospital, Phone, and Sensor.
--Create docker-compose.yml so you can run docker-compose up and everything spins up on one network.
 
 
 

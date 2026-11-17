@@ -1,10 +1,14 @@
 # src/hospital/routes/patient.py
+# libs
 from fastapi import APIRouter, Depends
 from sqlmodel import Session, select
-from ..database import engine
-from ..models import User, Sensor, Measurement
-from ..dependencies import RoleChecker
-from ..audit import log_action
+
+# db
+from ..database import engine, User, Sensor, Measurement
+
+# security
+from ..security.audit import log_action
+from ..security.dependencies import RoleChecker
 
 
 router = APIRouter(prefix="/api/patient", tags=["Patient"])

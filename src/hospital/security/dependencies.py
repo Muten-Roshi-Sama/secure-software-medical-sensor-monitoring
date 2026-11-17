@@ -1,26 +1,36 @@
+# /src/hospital/security/dependencies.py
+# stdlib
 import datetime
+
+# libs
 import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlmodel import Session, select
-from .database import engine
-from .models import User
-from .audit import log_action, log_denial
 
-SECRET_KEY = "super_secret_poc_key_do_not_use_in_prod"
-ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 15
-REFRESH_TOKEN_EXPIRE_DAYS = 7
+# db
+from ..database import engine, User
+
+# security
+from .audit import log_denial, log_action
+
+# config
+from src.hospital.config import (
+    JWT_SECRET_KEY, JWT_ALGORITHM,
+    ACCESS_TOKEN_EXPIRE_MINUTES, REFRESH_TOKEN_EXPIRE_DAYS,
+)
+
+# -----------------------------
 
 security = HTTPBearer()
 
 def create_access_token(user_id: int, role: str):
     expire = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    return jwt.encode({"user_id": user_id, "role": role, "type": "access", "exp": expire}, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode({"user_id": user_id, "role": role, "type": "access", "exp": expire}, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
 
 def create_refresh_token(user_id: int):
     expire = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
-    return jwt.encode({"user_id": user_id, "type": "refresh", "exp": expire}, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode({"user_id": user_id, "type": "refresh", "exp": expire}, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
 
 
 
@@ -33,7 +43,7 @@ def _log_bad_token(reason: str):
 def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
     token = credentials.credentials
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
         if payload.get("type") != "access":
             _log_bad_token("wrong type")
             raise HTTPException(status_code=401, detail="Invalid token type")

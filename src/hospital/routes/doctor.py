@@ -1,12 +1,18 @@
 # src/hospital/routes/doctor.py
+# libs
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlmodel import Session, select
-from ..database import engine
-from ..models import User, Sensor, DoctorPatientLink, Measurement
-from ..dependencies import RoleChecker
-from ..audit import log_action, log_denial
-from ..config import RATE_LIMIT_DOCTOR_PER_IP
-from ..rate_limit import limiter
+
+# db
+from ..database import engine, User, Sensor, DoctorPatientLink, Measurement
+
+# security
+from ..security.audit import log_action, log_denial
+from ..security.dependencies import RoleChecker
+from ..security.rate_limit import limiter
+
+# config
+from src.hospital.config import RATE_LIMIT_DOCTOR_PER_IP
 
 
 router = APIRouter(prefix="/api/doctor", tags=["Doctor"])
@@ -15,7 +21,11 @@ require_doctor = RoleChecker(["doctor"])
 
 @router.get("/patients")
 @limiter.limit(f"{RATE_LIMIT_DOCTOR_PER_IP}/minute")
-def get_my_patients(request: Request, response: Response, current_user: User = Depends(require_doctor)):
+def get_my_patients(
+    request: Request,
+    response: Response,
+    current_user: User = Depends(require_doctor),
+):
     with Session(engine) as session:
         statement = (
             select(User)
@@ -26,10 +36,13 @@ def get_my_patients(request: Request, response: Response, current_user: User = D
         log_action(session, actor=current_user, action="list_patients", result="success")
         return {"patients": [{"id": p.id, "username": p.username} for p in patients]}
 
+
 @router.get("/patient/{patient_id}/measurements")
 @limiter.limit(f"{RATE_LIMIT_DOCTOR_PER_IP}/minute")
 def get_patient_measurements(
-    patient_id: int, request: Request, response: Response,
+    patient_id: int,
+    request: Request,
+    response: Response,
     current_user: User = Depends(require_doctor),
 ):
     with Session(engine) as session:
@@ -55,3 +68,5 @@ def get_patient_measurements(
                    resource_type="patient", resource_id=patient_id, result="success")
         return {"patient_id": patient_id,
                 "measurements": [{"value": m.value, "time": m.recorded_at} for m in measurements]}
+
+

@@ -4,8 +4,8 @@ import bcrypt # NEW IMPORT
 from sqlmodel import Session, create_engine, select
 from .models import User, Sensor, DoctorPatientLink, SQLModel
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "hospital.db")
-SEED_FILE_PATH = os.path.join(os.path.dirname(__file__), "../../data/seed.json")
+from src.hospital.config import DB_PATH, SEED_FILE_PATH
+
 engine = create_engine(f"sqlite:///{DB_PATH}")
 
 def drop_db():

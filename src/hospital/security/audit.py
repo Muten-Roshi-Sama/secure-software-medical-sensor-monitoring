@@ -1,12 +1,18 @@
 # src/hospital/audit.py
+# stdlib
 import hashlib
 import threading
 from datetime import datetime, timezone
 from typing import Optional
+
+# libs
 from sqlmodel import Session, select
 
-from .database import engine
-from .models import AuditLog, User
+# db
+from ..database import engine, AuditLog, User
+
+
+
 
 # Protect the full audit transaction within this server process.
 _audit_lock = threading.Lock()
