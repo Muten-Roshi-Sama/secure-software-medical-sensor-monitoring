@@ -12,16 +12,12 @@ from .database import (
 )
 # routes
 from .routes import auth, doctor, patient, researcher
-<<<<<<< HEAD
-from .rate_limit import register_rate_limiting
-=======
 # security
 from .security.audit import verify_log_chain
 from .security.rate_limit import register_rate_limiting
 
 
 
->>>>>>> vass
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

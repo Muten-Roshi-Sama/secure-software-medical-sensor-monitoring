@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Depends, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlmodel import Session, select
+from threading import Lock
 
 # db
 from ..database import engine, User, AuditLog
