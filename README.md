@@ -1,536 +1,238 @@
-# Secure Software Project : Remote Patient Monitoring System.
+# Remote Patient Monitoring Demo
 
+## What the application does
 
+This group project sends a fictitious sensor measurement to a hospital and lets
+an assigned doctor read it. It demonstrates encrypted messages, mutual TLS
+(mTLS), login, patient permissions, auditing and rate limiting. Use only fake
+data. This is a local teaching demo, not a production medical system.
 
-### Architecture & Stack
-- Language: Python 3.11+
-- Hospital server: FastAPI
-- Database: SQLite (single file, easy to inspect)
-- Crypto: cryptography library (AES-GCM, secure random)
-- Password hashing: bcrypt (salted)
-- Auth: pyjwt (JSON Web Tokens)
-- Validation: Pydantic (comes with FastAPI)
-- Containerisation: Docker Compose (planned)
-- Diagrams: Mermaid
+The patient and researcher APIs also exist. The researcher client is currently
+empty; tests exercise its API. Research rows omit direct patient identifiers,
+but that alone does not establish anonymity.
 
+## Architecture: sensor → smartphone → hospital → SQLite → doctor
 
-
-### Project Structure
-```bash
-/data
-└── seed.json                # Initial users, sensors, and assignments
-
-/tests
-└── /hospital
-    ├── conftest.py          # Pytest fixtures (DB setup, client, auth headers)
-    ├── test_database.py
-    └── /routes
-        └── ...
-
-/src
-├── /attacker                # Scripts to demo negative security scenarios
-├── /doctor                  # CLI Client: Logs in and fetches patient data
-├── /researcher              # CLI Client.
-├── /sensor
-│   └── main.py              # Encrypts and sends one simulated measurement
-├── /smartphone              # Forwards ciphertext to hospital over mTLS
-└── /hospital
-    ├── main.py              # FastAPI entry point & Lifespan
-    ├── database.py          # SQLite engine & seeding logic
-    ├── models.py            # SQLModel tables
-    ├── dependencies.py      # JWT validation & RoleChecker
-    └── /routes
-        ├── auth.py          # Login & Refresh tokens
-        ├── doctor.py        # Doctor endpoints (RBAC)
-        ├── patient.py       # Patient endpoints (/me)
-        ├── researcher.py    # Researcher endpoints (Anonymized data)
-        └── ingest.py        # Receives and decrypts sensor data
-
-pytest.ini                   # Fixes module import paths
-requirements.txt
-README.md
+```text
+Sensor     -- encrypted message / local HTTP --> Smartphone
+Smartphone -- same ciphertext / mTLS ----------> Hospital
+Hospital   -- verified plaintext value --------> SQLite (local file)
+Doctor     -- mTLS + login + patient check ----> Hospital <-- SQLite
 ```
 
+The doctor reads through hospital, never directly from SQLite.
 
-
-### Setup venv
-```bash
-python3 --version
-python3 -m venv venv
-source venv/bin/activate
-# (on Windows, use: .\venv\Scripts\activate)
-pip install --upgrade pip
-pip install -r requirements.txt
-```
-
-
-### Start the Project
-Hospital and clients use mutual TLS (mTLS). Both sides verify certificates.
-Login and role checks remain required. A small Python script generates local
-demo certificates. Private keys are excluded from Git.
-
-From the repository root, with the virtualenv activated (Windows, macOS or Linux):
-```bash
-python -m src.hospital.generate_demo_certs
-```
-This creates an internal demo CA (7 days), a server certificate for `localhost`,
-and doctor/researcher client certificates (24 hours each) in `.tls/mtls/`.
-It refuses an existing output directory and never overwrites keys. To renew,
-pass a new directory, e.g. `.tls/mtls-next`, and adjust the server paths and the
-doctor client's `HOSPITAL_TLS_DIR` environment variable to match.
-The `.tls/` directory and private-key file types are ignored by Git. Give each
-client only its own certificate/key and `ca.crt`; keep `ca.key` with the issuer.
-
-```bash
-# Start the existing app with mandatory client certificate verification
-python -m uvicorn src.hospital.main:app --host 127.0.0.1 --port 8000 --ssl-keyfile .tls/mtls/hospital.key --ssl-certfile .tls/mtls/hospital.crt --ssl-ca-certs .tls/mtls/ca.crt --ssl-cert-reqs 2
-```
-Here `2` means `ssl.CERT_REQUIRED`: Uvicorn rejects connections without a valid
-client certificate from this CA. Use this complete start command; omitting its
-TLS options does not enable mTLS. The API is at `https://localhost:8000`.
-In a second terminal, with the virtualenv activated:
-
-```bash
-python -m src.doctor.main
-```
-
-The doctor client presents its client certificate and verifies the server's CA
-and hostname. It still logs in with username/password; the JWT and existing
-roles/patient assignments control access. A client certificate grants no user role.
-`src/researcher/main.py` is empty; tests use an HTTPS client for its existing route.
-SQLite remains local and needs no TLS.
-
-This covers local mTLS checks for the portal/client transport part of SR-A7,
-not full SR-A7 compliance or network segmentation. Production CA management,
-automated renewal/revocation and deployment verification are not implemented.
-The local sensor/relay flow is described in section 5 below.
-
-### Pytest
-```bash
-# Run all tests
-pytest tests/ -v
-```
-The existing file `tests/hospital/test_tls.py` uses real TLS connections.
-The tests verify trusted connections, rejection of missing or untrusted client
-certificates, rejection of untrusted servers and incorrect hostnames, and
-existing access permissions. Tests use a temporary database.
-The existing `hospital.db` is not changed.
-
-
-
-
-.
-
-## Hospital Server :
-
-### Database Model
-Defined using SQLModel in `src/hospital/models.py`.
-Relational model: 
-- Patients own Sensors. 
-- Sensors generate Measurements. 
-- DoctorPatientLink enforces object-level access control (SR-C3). 
-- AnonymMeasurement enforces privacy for researchers (SR-C5).
-- AuditLog stores actions and their hash chain.
-
-On startup, `seed_db()` calls `SQLModel.metadata.create_all(engine)` before
-checking for existing users. This adds the missing `audit_log` table without
-dropping tables or changing existing rows. Existing users prevent demo seeding.
-Use normal startup to add the table; do not use `/api/dev/reset` or `/delete`.
-The committed `hospital.db` remains the main version. Tests check this startup
-path using temporary data; they do not migrate the working database.
-
-### Dev routes 
-Manage the database using `/data/seed.json` (disabled in production via ENV) :
-```bash
-curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X POST https://localhost:8000/api/dev/seed
-curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X DELETE https://localhost:8000/api/dev/delete
-curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X POST https://localhost:8000/api/dev/reset
-
-# Pytest uses only the separate test database
-# Pytest - test those dev routes
-pytest tests/hospital/test_database.py -v
-```
-
-
-
-### 1. Authentification
-Use `bcrypt` for password hashing/salting and `pyjwt` for JWTs. 
-
-Flow :
-- `database.py` hashes and salts the passwords using `bcrypt`.
-- `dependencies.py` creates the jwt tokens, and does the token validation (access and refresh).
-- `auth.py` manages the user Session.
-
-pytest :
-- `test_login_success`: Valid username with correct password gets accepted (Validates SR-C1).
-- `test_login_wrong_password`: Valid username with a wrong password gets rejected (Validates SR-C1).
-- `test_refresh_token_flow`: A valid refresh token generates a new access token (Validates SR-C2).
-- `test_cannot_use_access_token_as_refresh`: Prevents using short-lived access tokens to bypass expiration (Validates SR-C2).
-- `test_access_token_flow`: Proves the issued token works on protected routes (Validates SR-C2).
-- `test_tampered_access_token_rejected`: Modifying the JWT payload breaks the cryptographic signature, returning a 401 (Validates SR-C1 / Integrity).
-- `test_missing_token_rejected`: Routes are deny-by-default; missing tokens return a 401 (Validates SR-C3).
-```bash
-pytest tests/hospital/routes/test_auth.py -v
-```
-
-### Audit logging
-Goal: Create a tamper-evident SHA-256 hash chain where every entry contains `H(prev_hash || entry_data)`. Verification detects changed entries and broken links; deleting the end of the chain needs an external checkpoint to detect.
-
-The routes log successful and failed logins, successful token refreshes, invalid access tokens, data reads and role/patient access denials. Entries record the actor, action and result without storing passwords or tokens. In `src/hospital/audit.py`, reusable functions write entries and verify the chain. TLS handshake failures happen before the API and are not recorded here.
-
-
-
-#### Usage in other files
-- Call `log_action(...)` inside the same `with Session(engine)` block after the database operation. It commits the audit entry and any pending changes together; do not commit separately.
-- One process-wide lock protects reading the previous hash, adding the entry and committing. Run one server process, as in the start command above. Multiple workers or other database writers need database-level coordination before this guarantee can be extended to them.
-- For denials, use `log_denial()` and then raise the HTTP exception.
-- `log_action` also accepts anonymous actions such as failed logins. `log_denial` requires an authenticated `User` object and is used inside `RoleChecker` and object-level authorization checks.
-
-
-
-`GET /api/dev/audit/verify` checks the chain. Like the other dev routes, it is disabled when `ENV=production`.
-
-Pytest:
-- `test_login_writes_audit_entry`: Successful logins are logged (Validates SR-D1).
-- `test_failed_login_logged_with_username`: Failed logins are logged with the attempted username (Validates SR-D1).
-- `test_doctor_read_logs_success`: Successful data reads by doctors are logged (Validates SR-D1).
-- `test_doctor_denial_logged`: Access denied by object-level authorization (e.g., wrong patient) is logged (Validates SR-D1).
-- `test_role_check_denial_is_logged`: Access denied by the RoleChecker (RBAC) is logged (Validates SR-D1).
-- `test_researcher_denial_on_doctor_route_is_logged`: Cross-role access attempts are logged (Validates SR-D1).
-- `test_chain_is_intact_after_activity`: Proves the chain remains verifiably intact after normal operations (Validates SR-D2).
-- `test_chain_detects_tampering`: Proves that manually modifying a database record breaks the chain and is detected by the verification function (Validates SR-D2).
-- `test_concurrent_audit_writes_keep_chain_valid`: Checks concurrent writes using separate connections to a temporary SQLite file.
-- `test_bad_access_token_is_rejected_and_logged` in `routes/test_auth.py`: Checks 401 responses and audit entries for invalid, expired and wrong-type tokens.
-- `test_mtls_authorized_read_is_logged` in `test_tls.py`: Checks that an authorized read over real mTLS creates the correct audit entry.
-
-
-Run:
-```bash
-pytest tests/hospital/test_audit.py -v
-# Run auditing, authentication, database and real mTLS tests together
-pytest tests/hospital -q
-```
-
-Notes :
-- The dev `/reset` endpoint wipes the audit log. That's intentional for development. In production, audit logs would live in a separate, write-once store.
-- Log chain verification is done using the dev routes. In production, this endpoint would be restricted to administrators or an external monitoring service.
-- Known Limitation (SR-D2): No periodic checkpoints/signing. In production, you would sign the chain head every N minutes with a key stored in an HSM and publish it to an external trust domain (WORM storage) to prevent truncation attacks.
-
-
-
-### Rate limiting
-This integration reuses Vass's SlowAPI limits and account throttle. It keeps
-main's directory layout, database path and clients, plus the earlier mTLS and
-audit transaction fixes. There is one IP limiter, with these default budgets:
-
-| Endpoint | Requests per IP per minute |
+| Component | Responsibility |
 | --- | --- |
-| `POST /api/auth/login` | 10 |
-| `POST /api/auth/refresh` | 10 |
-| `GET /api/doctor/patients` | 60 |
-| `GET /api/doctor/patient/{patient_id}/measurements` | 60 |
-| `GET /api/researcher/anonymized-data` | 30 |
-| `POST /ingest` | 60 |
+| Sensor | Generate one fake measurement; save a new counter; encrypt with its own AES-256-GCM key. |
+| Smartphone | Forward ciphertext without a sensor key; use its own mTLS client certificate. Local HTTP simulates BLE. |
+| Hospital | Check the message, sensor registration, timestamp and replay counter. Store the measurement, research row, counter and audit entry in one transaction. |
+| SQLite | Store local data. Measurement values are currently **unencrypted**. There is no database network connection for mTLS. |
+| Doctor | Present a client certificate, log in, and read only assigned patients through the existing API. |
 
-Each endpoint has its own fixed window. Changing a patient ID does not create
-a new budget. Different IPs have separate budgets; users sharing an IP share
-its endpoint budget. Login, roles and patient permissions remain required.
+The message contains `sensor_id`, `counter`, `nonce` and `ciphertext`. The
+ciphertext contains `sensor_type`, `value` and Unix `measured_at`. The hospital
+returns an authenticated receipt only after commit; the sensor verifies it.
+AES-GCM and the receipt MAC are **not digital sensor signatures**.
 
-Login also blocks a username after five failed attempts within 15 minutes,
-even when the attempts come from different IPs. It reads the existing audit
-log instead of keeping a second account counter. A login lock protects the
-check through the committed result. Denials do not extend the waiting time.
-Both limit types return 429 with `Retry-After` in seconds and log the denial.
+## Setup and dependencies
 
-Thresholds are configured in `src/hospital/config.py` using the existing
-`RATE_LIMIT_*`, `LOGIN_FAILURE_THRESHOLD` and `LOGIN_FAILURE_WINDOW_MINUTES`
-environment variables. `REDIS_URL` defaults to `memory://`, so the demo needs
-no Redis server. Run one server process: the IP counters, login lock and audit
-lock are local to that process. Redis can share IP counters, but does not make
-the account check or audit transaction safe across multiple processes.
-
-The tests force in-memory IP counters and use temporary databases. Run
-`pytest tests/ -q` for the combined suite. The rate-limit tests check real
-expiry using a controlled clock, concurrent requests, separate client budgets
-and audit entries; they do not wait for real 15-minute windows.
-
-### 2. Doctor API
-Doctor can only access data for patients explicitly assigned to them in the database.
-
-pytest:
-- `test_doctor_sees_own_patients`: Verifies the API returns only the patients assigned to the logged-in doctor (Validates SR-C3).
-- `test_doctor_access_authorized_patient`: Positive scenario; a doctor successfully fetches measurements for an assigned patient (Validates SR-C3).
-- `test_doctor_blocked_from_unauthorized_patient`: Negative scenario; a doctor receives 403 Forbidden when trying to access a patient not in their assigned list (Validates SR-C3).
-- `test_patient_cannot_access_doctor_routes`: Negative scenario; a user with a valid token but the wrong role (patient) is blocked from doctor-only routes (Validates SR-C3 / RBAC).
-
-```bash
-pytest tests/hospital/routes/test_doctor.py -v
-```
-
-### 3. Researcher API
-Researchers can access a separate dataset without direct patient or sensor IDs.
-Individual values and timestamps remain visible; this does not establish
-anonymity against re-identification using other information.
-
-pytest:
-- `test_researcher_accesses_anonymized_data`: Positive scenario; a researcher successfully retrieves the anonymized dataset (Validates SR-C5).
-- `test_researcher_cannot_access_raw_patient_data`: Negative scenario; a researcher tries to access identifiable data via the doctor's routes and is blocked with a 403 Forbidden (Validates SR-C5 / RBAC).
-- `test_doctor_cannot_access_anonymized_data`: Negative scenario; a doctor tries to access the research data and is blocked (Validates role separation).
-
-```bash
-pytest tests/hospital/routes/test_researcher.py -v
-```
-
-### 4. Patient API
-Patient API is minimal by design. It only allows patients to view their own medical measurements. 
--> aka smartphone can consult its own metrics.
-
-pytest:
-- `test_patient_sees_own_measurements`: Positive scenario; a patient successfully fetches their own data using the /me endpoint (Validates SR-C3).
-- `test_patient_cannot_access_doctor_routes`: Negative scenario; a patient tries to hit the doctor's endpoint and is blocked with a 403 Forbidden (Validates SR-C3 / RBAC).
-- `test_patient_route_ignores_manual_ids`: Proves the server ignores malicious URL parameters and strictly uses the identity from the verified token (Validates SR-C3).
-
-```bash
-pytest tests/hospital/routes/test_patient.py -v
-```
-
-
-### 5. Sensor ingestion through the smartphone
-
-This selectively reuses the protocol, sensor and relay from `victor/smartphone-ble`.
-The sensor encrypts `sensor_type`, `value` and Unix `measured_at` with AES-256-GCM
-and a separate key per sensor. It sends `sensor_id`, `counter`, `nonce` and
-`ciphertext` to the phone. Sensor ID and counter are authenticated too.
-The sensor saves each counter before encryption, even if delivery later fails.
-Never restore an old counter with the same key.
-
-Sensor to smartphone is **local HTTP simulating BLE**, not real Bluetooth.
-The smartphone forwards the ciphertext over mTLS with its own client certificate;
-it has no sensor key. Hospital checks authentication, registered sensor type,
-timestamp and the persisted replay counter. It derives patient ownership from
-the registered sensor. No patient ID is accepted from the message.
-
-Hospital takes the shared audit lock before its SQLite write transaction.
-`log_action()` makes the only commit: measurement, research row, replay counter
-and audit entry commit or roll back together. Only after commit does hospital
-return a receipt whose MAC the sensor verifies. Replays return 409; changed
-messages return 401. The existing limiter allows 60 ingest requests per IP per
-minute, shared by sensors behind that relay. A 429 and its `Retry-After` pass
-through the phone. Run **one hospital process** for audit-chain coordination.
-
-**Storage encryption is not implemented in this integration.** Hospital stores
-verified values in main's existing plaintext format; the current doctor client
-reads them through the unchanged login and patient permissions.
-
-PowerShell, from the repository root with the existing virtualenv active:
+Use Python 3.11 and Windows PowerShell (checked with Python 3.11.2).
+Open the repository folder in VS Code. Run every command below from that folder,
+where `README.md` and `requirements.txt` are located.
 
 ```powershell
-# Terminal 1: create fresh temporary data, keys and certificates.
+python --version
+if (-not (Test-Path .venv)) { python -m venv .venv }
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+This reuses an existing `.venv`. The commands below call its Python directly,
+so you do not need to activate it or change PowerShell's script policy.
+Dependencies are listed in
+[requirements.txt](requirements.txt): FastAPI/Uvicorn for the servers,
+SQLModel/SQLite for storage, cryptography for encryption and certificates,
+requests/httpx for clients, PyJWT/bcrypt for login, SlowAPI for limits, and
+pytest for tests. SQLite is local; the default demo needs no Redis server.
+
+## Run the application
+
+Use **three terminals** in the same repository folder.
+Start hospital first, then the relay, then the sensor/doctor.
+
+### Terminal 1: prepare a new temporary demo and start hospital
+
+```powershell
 $demo = Join-Path $env:TEMP ("hospital-relay-" + [guid]::NewGuid().ToString("N"))
-python -m src.hospital.sensor_keys $demo
-python -m src.hospital.generate_demo_certs "$demo/tls"
-$demo  # Copy this path to the other terminals.
+.\.venv\Scripts\python.exe -m src.hospital.sensor_keys $demo
+if ($LASTEXITCODE -ne 0) { throw "Sensor setup failed." }
+.\.venv\Scripts\python.exe -m src.hospital.generate_demo_certs "$demo/tls"
+if ($LASTEXITCODE -ne 0) { throw "Certificate setup failed." }
+$demo
+```
+
+Stop if either setup command fails. Both tools refuse to overwrite existing
+state. The new directory holds a separate hospital database, a hospital sensor
+key file, each sensor's key/counter file, and fresh certificates. Existing
+`src/hospital/hospital.db` and `.tls` files are not used by these commands.
+
+**Copy the full printed path.** Terminals have separate variables: `$demo` is not
+shared automatically. In terminals 2 and 3, replace the placeholder with that
+exact path, inside quotes. Do not generate a different path in those terminals.
+
+```powershell
 $env:HOSPITAL_DB_PATH = "$demo/hospital.db"
 $env:HOSPITAL_SENSOR_KEYS = "$demo/sensor-keys.json"
 $env:ENV = "production"
-python -m uvicorn src.hospital.main:app --host 127.0.0.1 --port 8000 --ssl-keyfile "$demo/tls/hospital.key" --ssl-certfile "$demo/tls/hospital.crt" --ssl-ca-certs "$demo/tls/ca.crt" --ssl-cert-reqs 2
+$env:REDIS_URL = "memory://"
+.\.venv\Scripts\python.exe -m uvicorn src.hospital.main:app --host 127.0.0.1 --port 8000 --workers 1 --ssl-keyfile "$demo/tls/hospital.key" --ssl-certfile "$demo/tls/hospital.crt" --ssl-ca-certs "$demo/tls/ca.crt" --ssl-cert-reqs 2
 ```
 
-Provisioning refuses an existing directory and creates no measurements. It uses
-the existing seed accounts and assignments in a new database. Keep the hospital
-key file on hospital and give each sensor only its own state file. Demo files
-share your local OS account; this is not deployment isolation.
+Wait for `Application startup complete`. `--ssl-cert-reqs 2` requires a trusted
+client certificate. Keep **one hospital process** and do not use `--reload`.
+`ENV=production` only blocks the development routes; it does not make the demo
+production-ready. Keep the explicit database path to protect the repository DB.
+
+### Terminal 2: start the smartphone relay
 
 ```powershell
-# Terminal 2: forward encrypted messages; use the path printed above.
-$demo = '<path from terminal 1>'
+$demo = '<paste the full path printed in terminal 1>'
 $env:HOSPITAL_TLS_DIR = "$demo/tls"
 $env:HOSPITAL_URL = "https://localhost:8000/ingest"
-python -m uvicorn src.smartphone.main:app --host 127.0.0.1 --port 8001
+.\.venv\Scripts\python.exe -m uvicorn src.smartphone.main:app --host 127.0.0.1 --port 8001 --workers 1
 ```
 
+Wait for `Application startup complete`. The relay loads `ca.crt`,
+`smartphone.crt` and `smartphone.key`. It does not load `sensor-keys.json`.
+
+### Terminal 3: send one measurement and run the doctor client
+
 ```powershell
-# Terminal 3: send once, then read through the existing doctor client.
-$demo = '<path from terminal 1>'
-python -m src.sensor.main --state "$demo/sensor/sensor-abc-123.sqlite3"
+$demo = '<paste the same full path printed in terminal 1>'
+.\.venv\Scripts\python.exe -m src.sensor.main --state "$demo/sensor/sensor-abc-123.sqlite3"
 $env:HOSPITAL_TLS_DIR = "$demo/tls"
-python -m src.doctor.main
+$env:NO_PROXY = "localhost,127.0.0.1"
+.\.venv\Scripts\python.exe -m src.doctor.main
 ```
 
-The sensor prints `Hospital receipt verified` and `status=stored`. In the doctor
-client, press Enter twice for the seed account `dr_smith`; the new numeric
-measurement appears under `patient_john`. Each sensor command sends one new
-measurement. Stop each server with Ctrl+C. To repeat with the same data, retain
-both the database and sensor state; certificate renewal uses a new directory.
+At the doctor prompts, press Enter twice to use the seed account `dr_smith`
+with password `password123`. These are public demo credentials, never real
+credentials. Run the sensor command once for each new measurement. Stop each
+server with Ctrl+C when finished.
+
+## Expected output
+
+On a successful first attempt from a new sensor state:
+
+```text
+Hospital receipt verified: sensor=sensor-abc-123, counter=1, status=stored
+```
+
+The doctor lists `patient_john` and shows `Measurement: <value>` underneath.
+The default heart-rate simulation picks an integer from 70 through 95. The
+check on 2026-11-17 returned **73**; your new run can return another value.
+The counter increases on each attempt, including failed delivery attempts.
+
+To resume the same demo, reuse its path, database, sensor files and valid
+certificates; skip provisioning. Never reset or restore an old sensor counter
+with the same key. The temporary directory may be cleaned by the OS, so it is
+not a durable deployment. If it is lost, create an entirely fresh demo.
+
+## Run the tests
+
+In terminal 3, after the doctor client exits:
 
 ```powershell
-python -m pytest tests/ -q
+.\.venv\Scripts\python.exe -m pytest tests/ -q
 ```
 
-Tests use temporary databases, keys and certificates. They cover the existing
-hospital behavior, persistent sensor counters, modified messages, concurrent
-replays, atomic rollback, and the real mTLS sensor/relay/doctor flow.
+The fixtures in [tests/conftest.py](tests/conftest.py) and the integration tests
+use temporary databases, keys and certificates. They do not reset the repository
+database. Tests cover authentication, access rights, auditing, limits, replay
+rejection, rollback, and real mTLS connections through the relay and doctor.
 
-Remaining work:
-- External audit checkpoints and write-once storage (SR-D2)
-- Rate limiting across multiple server processes (SR-E1)
-- Encryption of stored measurement values
-- Real BLE transport
-- Database rollback/deletion and user/assignment-table integrity.
-### x. Doctor CLI (For Presentation)
-To demonstrate the live flow, you can run the interactive Doctor CLI:
+**Fresh check on 2026-11-17:** all **209 tests passed** in 140.68 seconds, with
+one Starlette/httpx deprecation warning. This used Python 3.11.2 and the existing
+`.venv`, against application commit `320d544`. Provisioning, both server commands,
+the sensor command and the doctor client were also run with a new temporary
+database and fresh certificates. The repository database's hash stayed unchanged.
+`pip check` found no broken dependencies; a clean dependency install was not retested.
 
-```bash
-python src/doctor/main.py
-```
-(Press Enter to use the default dr_smith credentials).
+The 209-pass result from 2026-11-12 is historical; the result above is a separate
+run. Passing these tests does not complete all 27 Excel requirements.
 
+## Configuration
 
+Set variables in the terminal that starts the relevant process. Python reads
+most settings at startup, so restart the process after changing them. `$demo`
+is a PowerShell path variable, not an application setting.
 
----
----
+| Variable | Used by / purpose | Setting for this local demo |
+| --- | --- | --- |
+| `HOSPITAL_DB_PATH` | Hospital SQLite file | `$demo/hospital.db`; without it, hospital uses `src/hospital/hospital.db`. |
+| `HOSPITAL_SENSOR_KEYS` | Hospital's private per-sensor key registry | `$demo/sensor-keys.json`; no default key is provided. |
+| `HOSPITAL_TLS_DIR` | Relay and doctor certificate directory | `$demo/tls`; default is `.tls/mtls`. Hospital uses explicit TLS CLI paths instead. |
+| `HOSPITAL_URL` | Relay's hospital destination | `https://localhost:8000/ingest` (also the default). |
+| `ENV` | Enable/disable `/api/dev/*` routes | `production` disables them, including reset/delete and audit verification. Default `dev` is unsafe for shared use. |
+| `REDIS_URL` | IP rate-limit storage | `memory://`; counters are local to one process. |
+| `RATE_LIMIT_LOGIN_PER_IP` | Login requests per IP per minute | Leave at default `10`. |
+| `RATE_LIMIT_REFRESH_PER_IP` | Refresh requests per IP per minute | Leave at default `10`. |
+| `RATE_LIMIT_DOCTOR_PER_IP` | Each doctor endpoint's requests per IP per minute | Leave at default `60`. Changing patient ID does not create a new budget. |
+| `RATE_LIMIT_RESEARCHER_PER_IP` | Research requests per IP per minute | Leave at default `30`. |
+| `RATE_LIMIT_INGEST_PER_IP` | Ingest requests per IP per minute | Leave at default `60`; sensors behind one relay share it. |
+| `LOGIN_FAILURE_THRESHOLD` | Failed logins before blocking a username | Leave at default `5`. |
+| `LOGIN_FAILURE_WINDOW_MINUTES` | Account failure window | Leave at default `15`. |
+| `NO_PROXY` | Requests library: bypass proxies for local doctor connections | `localhost,127.0.0.1`. |
 
-## TODO (Remaining)
-Requirements :
-- Audit Logging (SR-D2): External checkpoints and write-once storage.
-- Rate Limiting (SR-E1): Coordinate account limits across multiple server processes.
-- Secure Transport (SR-A6): deployment certificate management and real BLE.
-- Attacker Scripts: Write /attacker/main.py to demo negative scenarios live.
+IP limits have separate endpoint budgets. Login also has a per-username
+throttle across IPs. Limit failures return 429 with `Retry-After` in seconds.
+Redis alone would not make audit and login coordination safe across processes.
+The patient-read route currently has no rate-limit decorator.
 
-Presentation :
-- use /doctor, /researcher... to add a small script/UI to show the flow of each user for the presentation
-- use /attacker to add small scripts that try to break (can basically reuse pytests).
+The doctor's base URL is fixed at `https://localhost:8000`; the sensor's local
+relay URL is fixed at `http://127.0.0.1:8001/receive_ble_data`. These are not
+controlled by `HOSPITAL_URL`. The known demo JWT signing key stays in
+[dependencies.py](src/hospital/dependencies.py) for this local PoC. It is not
+read from an environment variable. Anyone who knows it and has a trusted client
+certificate can forge another user's token. This limits the login and patient
+access demonstration (SR-C2, SR-C3, SR-F3); it is not production-ready.
 
+## Limitations and troubleshooting
 
+The demo uses local HTTP as a **BLE simulation**, plaintext measurement values
+in SQLite, file-based keys and public seed credentials. It lacks MFA, sensor
+digital signatures, certificate pinning, protected backups and independent audit
+checkpoints. A hash chain cannot prove that a complete database rollback did not
+happen. Rate limiting is not complete DDoS protection. Each sensor run sends only
+one reading: there is no continuous monitoring, durable retry queue or alert when
+a patient's stream stops.
 
-Dockerization: 
-- Create Dockerfile and docker-compose.yml.
+The relay sets a TLS 1.3 minimum, but the hospital start command and doctor client
+do not enforce TLS 1.3-only operation. mTLS itself does not prove that property.
+All components run under your local OS account; file paths alone do not isolate
+a compromised phone process from hospital/sensor secrets.
 
+| Problem | What to check |
+| --- | --- |
+| Python/module not found | Use the repository root, create `.venv` if needed, and install `requirements.txt` with its Python. The commands do not need `Activate.ps1`. |
+| Port 8000 or 8001 is busy | Stop your previous demo with Ctrl+C. Do not start a second hospital process or stop an unrelated service. |
+| Certificate or hostname error | Use `localhost` for hospital, the same demo CA for all components, and the correct client certificate/key. Never disable verification. |
+| Expired certificates | Client/server certificates last 24 hours; the CA lasts 7 days. Check the clock. Generate into a new directory, such as `.\.venv\Scripts\python.exe -m src.hospital.generate_demo_certs "$demo/tls-next"`; restart hospital with its three new TLS paths and update both clients' `HOSPITAL_TLS_DIR`. Keep the database and sensor state. |
+| Setup refuses an existing directory | This protects keys and counters. Reuse the existing demo without provisioning, or choose a new demo path. Do not delete files to force reuse. |
+| Sensor receives 401, 409 or 422 | Authentication failed, the message was already used/out of order, or its time/type is invalid. Keep the counter; check that the sensor and hospital belong to the same demo. |
+| 429 or doctor fails after many requests | Wait for `Retry-After` or the account failure window. The doctor CLI does not handle every error response gracefully. |
+| Relay returns 502/504 | Check hospital startup, CA/client certificates, destination and expiry. |
+| Ingest returns 503 | Check `HOSPITAL_SENSOR_KEYS`, database and provisioned replay state. Do not reset replay state on a live key. |
+| Doctor sees no measurement | Wait for a verified sensor receipt, use the same demo, and read `patient_john` as `dr_smith`. |
 
+Keep private keys, databases and generated demo data out of Git. On a real
+separated setup, each client should receive only its own certificate/key and the
+public CA certificate; the CA key stays with its issuer.
 
+## Security requirements
 
+See [REQUIREMENTS.md](REQUIREMENTS.md) for all 27 Excel requirements, their
+original category and priority, code/test evidence, remaining gaps and proposed
+next tasks. No Excel requirement has been waived.
 
-
-
-
-
-
----
----
-
-## Report
-
-### Unreasonable requirements :
-- `HSM / KMS (SR-B1)`: In a production system, encryption keys would be stored in an HSM. In our PoC, they are securely loaded via environment variables.
-- `FIDO2/MFA (SR-C1)`: Our PoC uses passwords. In production, this would be extended with WebAuthn.
-- `WORM Storage (SR-D2)`: The SQLite hash chain is implemented. A trusted external checkpoint and write-once storage remain future work.
-
-
-### Preventing Privilege Escalation (SR-C3, SR-C4)
-1. Cryptographic Integrity: If a user tries to modify the token to change their role, the cryptographic signature breaks. The server returns 401 Unauthorized before the request even reaches the route.
-
-2. RoleChecker Class: For routes requiring specific privileges (e.g., /api/doctor/patients), the RoleChecker dependency intercepts the request. It loads the authenticated user from the database and checks the role stored there. If a patient sends their own valid JWT to a doctor's route, the RoleChecker sees "role": "patient", blocks the execution, and returns 403 Forbidden.
-
-
-
----
-### Dev changelog
-
-
-- V1.2 - Added Data Ingestion Endpoint (AES-GCM decryption) and Sensor simulation script. Added interactive Doctor CLI for presentation.
-- V1.1 - Added Researcher and Patient routes, including strict object-level access control and role isolation. Restructured test directories to mirror /src. Added conftest.py for shared test fixtures.
-- V1.0 - Core Hospital Backend complete. Implemented modular routing (/auth, /doctor), JWT access/refresh tokens, bcrypt password hashing, and Doctor RBAC with object-level authorization. Added dedicated Pytest suites for DB, Auth, and Doctor routes.
-
-.
-
-- V0.6 - Authentication and Role-Based Access Control (RBAC). Refactored API into `/routes` folder. Added `dependencies.py` for token validation and role checks.
-- V0.5 - Added dev endpoints (`/api/dev/seed`, `/delete`, `/reset`) for quick DB management. Protected them using environment variables (`ENV=production`).
-- V0.4 - Replaced raw SQL with SQLModel (ORM) for a Prisma-like schema. Added models.py and data/seed.json for easy database seeding.
-- V0.3 - Hospital FastAPI server running on port 8000. SQLite database initializes automatically on startup. Basic health-check endpoint (/) returns 200 OK.
-- v0.2 - architecture: Every component acts as a microservice/Web Server. BLE simulated via HTTP.
-- V0.1 - Initial file structure created, empty folders for all actors.
-- v0.0 - Initial commit, README created.
-
-
-
-
-
-### Original implementation plan (historical; use the quickstart above)
-
-1. Hospital Server
-- Set up FastAPI in src/hospital/main.py
-- Create a basic GET / endpoint just to see it run.
-
-- Set up Database (src/hospital/database.py) Use SQLite. 
-- Create tables for: Users (id, role, password_hash), Patients, Measurements (encrypted_blob), Logs (hash_chain).
-
-- Add basic Auth (Mock login)
-- Create a POST /login endpoint. Return a mock token based on the role (Doctor/Patient/Researcher).
-
-2. BLE - smartphone
-- Smartphone Relay (src/smartphone/main.py)
-- Run a FastAPI server on port 8001.
-
-- Create an endpoint POST /receive_ble_data. It just forwards the payload to the Hospital (http://localhost:8000/ingest).
-
-- Sensor (src/sensor/sensor.py)
-- Write a script that generates fake medical data.
-- Encrypt it using AES-GCM with a separately provisioned random key per sensor.
-- Send it via HTTP POST to the Smartphone (simulating BLE).
-
-3. Hospital Ingestion (src/hospital/main.py)
-- Create POST /ingest. Decrypt the data, check the counter (replay protection), and save it to the SQLite DB.
-- Implement the basic Hash-Chain logger here.
-
-4. Users & Access Control (RBAC)
-- Simulate Users (src/doctor/main.py & src/patient/main.py)
-Create simple Python CLI scripts that log in and request data.
-- GET /api/patient/{id} in the hospital server.
-- Security check: If a Doctor requests a patient they don't own, return 403 Forbidden. If a Researcher requests it, return only anonymized data.
-
-5. The Attacker (src/attacker/exploit.py)
-- Write a script that tries to replay an old sensor message.
-- Write a script that tries to access a doctor's data without a token.
-- Write a script that tampers with the database log directly.
-
-6. Upgrades & Docker
-- Hospital portal/client mTLS (SR-A7): see the local setup above.
-- Smartphone transport (SR-A6): local mTLS relay; BLE is simulated.
-- Dockerize : Create a Dockerfile for the Hospital, Phone, and Sensor.
--Create docker-compose.yml so you can run docker-compose up and everything spins up on one network.
-
-
-
-
-
----
-### Project Guidelines : 
-- Teams: max 4 students 
-- Weight: group project = 4/20 points 
-- Final mark: written exam + group project 
-- Component mark: 5/7/9 rule applies 
-- Deadline: 30/11/2026 – 23:59 CET 
-- Main focus: security, not full product functionality 
-
-
-Presentation 
-- 30 minutes including Q&A 
-- Focus on security requirements, design, and implementation 
-- Every group member must be able to answer every question 
-
-
-Grading Criteria 
-- Explanation for security decisions and assumptions 
-- Security of the design 
-- Quality of the security implementation 
-- Presentation + Q&A 
-
----
-## License
-.
-
-
-
---- end
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-*(Note: This is an academic Proof of Concept and not intended for production medical use).*
+Project license: [LICENSE](LICENSE).
