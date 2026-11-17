@@ -7,9 +7,9 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from src.hospital.database import engine
-from src.hospital.dependencies import ALGORITHM, SECRET_KEY
+from src.hospital.security.dependencies import JWT_ALGORITHM as ALGORITHM, JWT_SECRET_KEY as SECRET_KEY
 from src.hospital.main import app
-from src.hospital.models import AuditLog
+from src.hospital.database import AuditLog
 from tests.hospital.conftest import DOCTOR_SMITH, client
 
 

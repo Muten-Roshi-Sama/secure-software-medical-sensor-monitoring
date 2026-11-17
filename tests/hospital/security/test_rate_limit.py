@@ -1,5 +1,8 @@
 # tests/hospital/test_rate_limit.py
 from tests.hospital.conftest import DOCTOR_SMITH, RESEARCHER_ALICE, client
+
+from src.hospital.security import audit, rate_limit
+
 from src.hospital.config import (
     RATE_LIMIT_LOGIN_PER_IP,
     RATE_LIMIT_REFRESH_PER_IP,

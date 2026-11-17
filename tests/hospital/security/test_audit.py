@@ -5,7 +5,7 @@ import time
 
 from sqlmodel import SQLModel, Session, create_engine, select
 
-from src.hospital import audit
+from src.hospital.security import audit
 from tests.hospital.conftest import (
     DOCTOR_SMITH,
     DOCTOR_HOUSE,
