@@ -3,7 +3,13 @@ from sqlalchemy import inspect
 from sqlmodel import SQLModel, Session, create_engine, select
 from src.hospital import database
 from src.hospital.database import engine
-from src.hospital.database import User, Sensor, DoctorPatientLink
+from src.hospital.database import (
+    User, Sensor, 
+    DoctorPatientLink, 
+    Measurement, 
+    AnonymMeasurement,
+    AuditLog
+)
 
 def test_db_seeding():
     with Session(engine) as session:
@@ -26,6 +32,7 @@ def test_startup_adds_audit_table_without_changing_existing_data(tmp_path, monke
     existing_tables = [table for table in SQLModel.metadata.sorted_tables if table.name != "audit_log"]
     SQLModel.metadata.create_all(test_engine, tables=existing_tables)
     monkeypatch.setattr(database, "engine", test_engine)
+    monkeypatch.setattr(database.database, "engine", test_engine)
     try:
         with Session(test_engine) as session:
             session.add(User(id=1, username="test_patient", role="patient", password_hash="test-hash"))

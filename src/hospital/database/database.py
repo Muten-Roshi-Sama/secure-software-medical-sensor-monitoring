@@ -1,8 +1,10 @@
+# /src/hospital/database/database.py
 import json
 import os
-import bcrypt # NEW IMPORT
+import bcrypt
 from sqlmodel import Session, create_engine, select
-from .models import User, Sensor, DoctorPatientLink, SQLModel
+from .models import User, Sensor, DoctorPatientLink, SQLModel,AuditLog
+
 
 from src.hospital.config import DB_PATH, SEED_FILE_PATH
 

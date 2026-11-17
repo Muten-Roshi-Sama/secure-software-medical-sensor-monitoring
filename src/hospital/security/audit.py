@@ -1,4 +1,4 @@
-# src/hospital/audit.py
+# src/hospital/security/audit.py
 # stdlib
 import hashlib
 import threading
