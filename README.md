@@ -24,18 +24,20 @@
 └── /hospital
     ├── conftest.py          # Pytest fixtures (DB setup, client, auth headers)
     ├── test_database.py
+    ├── test_tls.py          # Real mTLS handshake tests
     └── /routes
         └── ...
 
 /src
 ├── /attacker                # Scripts to demo negative security scenarios
-├── /doctor                  # CLI Client: Logs in and fetches patient data
-├── /researcher              # CLI Client.
+├── /doctor                  # CLI Client: mTLS + login + fetch patient data
+├── /researcher              # CLI Client (empty; route covered by tests)
 ├── /sensor
 │   └── simulate_ingest.py   # Simulates the sensor encrypting and sending data
-├── /smartphone              # TODO : Emulates untrusted relay
+├── /smartphone              # TODO: Emulates untrusted relay
 └── /hospital
     ├── main.py              # FastAPI entry point & Lifespan
+    ├── generate_demo_certs.py  # Creates local demo CA + server/client certs
     ├── database.py          # SQLite engine & seeding logic
     ├── models.py            # SQLModel tables
     ├── dependencies.py      # JWT validation & RoleChecker
@@ -64,46 +66,68 @@ pip install -r requirements.txt
 ```
 
 
-### Start the Project
-Hospital and clients use mutual TLS (mTLS). Both sides verify certificates.
-Login and role checks remain required. A small Python script generates local
-demo certificates. Private keys are excluded from Git.
 
-From the repository root, with the virtualenv activated (Windows, macOS or Linux):
+
+## Start the Server (with mTLS)
+
+Both the server and clients are authenticated with certificates. Login and
+role checks still apply on top.
+
+**Step 1 — generate certificates.** Creates a local demo CA (7 days), a
+`localhost` server certificate, and doctor/researcher client certificates
+(24 hours each) in `.tls/mtls/`. It refuses an existing output directory and
+never overwrites keys. To renew, pass a new directory (e.g. `.tls/mtls-next`)
+and update the server paths plus the client's `HOSPITAL_TLS_DIR`.
+
 ```bash
 python -m src.hospital.generate_demo_certs
 ```
-This creates an internal demo CA (7 days), a server certificate for `localhost`,
-and doctor/researcher client certificates (24 hours each) in `.tls/mtls/`.
-It refuses an existing output directory and never overwrites keys. To renew,
-pass a new directory, e.g. `.tls/mtls-next`, and adjust the server paths and the
-doctor client's `HOSPITAL_TLS_DIR` environment variable to match.
-The `.tls/` directory and private-key file types are ignored by Git. Give each
-client only its own certificate/key and `ca.crt`; keep `ca.key` with the issuer.
+
+**Step 2 — start uvicorn with client-cert verification.**
 
 ```bash
-# Start the existing app with mandatory client certificate verification
-python -m uvicorn src.hospital.main:app --host 127.0.0.1 --port 8000 --ssl-keyfile .tls/mtls/hospital.key --ssl-certfile .tls/mtls/hospital.crt --ssl-ca-certs .tls/mtls/ca.crt --ssl-cert-reqs 2
+python -m uvicorn src.hospital.main:app \
+    --host 127.0.0.1 --port 8000 \
+    --ssl-keyfile .tls/mtls/hospital.key \
+    --ssl-certfile .tls/mtls/hospital.crt \
+    --ssl-ca-certs .tls/mtls/ca.crt \
+    --ssl-cert-reqs 2
 ```
-Here `2` means `ssl.CERT_REQUIRED`: Uvicorn rejects connections without a valid
-client certificate from this CA. Use this complete start command; omitting its
-TLS options does not enable mTLS. The API is at `https://localhost:8000`.
-In a second terminal, with the virtualenv activated:
+
+The API is at `https://localhost:8000`.
+
+**Step 3 — run a client** (second terminal, venv activated):
 
 ```bash
 python -m src.doctor.main
 ```
 
-The doctor client presents its client certificate and verifies the server's CA
-and hostname. It still logs in with username/password; the JWT and existing
-roles/patient assignments control access. A client certificate grants no user role.
-`src/researcher/main.py` is empty; tests use an HTTPS client for its existing route.
-SQLite remains local and needs no TLS.
+The doctor client presents its client certificate, verifies the server's CA
+and hostname, then logs in with username/password. The JWT and existing
+role/patient assignments still govern access — a client certificate grants no
+user role by itself.
 
-This covers local mTLS checks for the portal/client transport part of SR-A7,
-not full SR-A7 compliance or network segmentation. Production CA management,
-automated renewal/revocation and deployment verification are not implemented.
-SR-A6 belongs to the separate smartphone branch and is not integrated here.
+
+### TLS Design
+Normal TLS authenticates only the server. We use **mTLS**: both the server and
+the client present certificates.
+
+| Requirement | Channel | Mechanism |
+| --- | --- | --- |
+| SR-A6 | Phone ↔ server | TLS 1.3, server authenticated. No client cert — the phone is patient-owned and untrusted. |
+| SR-A7 | Portals ↔ server | mTLS. Both sides are trusted internal components. |
+
+The distinction matters: a doctor's laptop is trusted enough to hold a client
+certificate; a smartphone is not.
+
+**Out of scope :**
+- CA management (automated renewal, revocation, OCSP/CRL)
+- Key custody in an HSM / KMS
+- Certificate pinning (SR-A6 requirement, smartphone branch)
+- Network segmentation
+- TLS version floor enforcement (uvicorn negotiates 1.2/1.3)
+
+
 
 ### Pytest
 ```bash
