@@ -1,5 +1,4 @@
-"""Generate a local demo CA and short-lived mTLS certificates in a new directory."""
-
+# src/hospital/generate_demo_certs.py
 import argparse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path

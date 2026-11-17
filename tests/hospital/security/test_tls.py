@@ -14,7 +14,7 @@ from sqlmodel import Session, select
 from src.doctor import main as doctor_client
 from src.hospital.security.audit import verify_log_chain
 from src.hospital.database import engine
-from src.hospital.generate_demo_certs import generate_certificates
+from src.hospital.security.generate_demo_certs import generate_certificates
 from src.hospital.main import app
 from src.hospital.database import AuditLog
 from tests.hospital.conftest import DOCTOR_HOUSE, DOCTOR_SMITH, PATIENT_JOHN, RESEARCHER_ALICE
