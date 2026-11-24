@@ -461,7 +461,43 @@ pytest tests/hospital/routes/test_patient.py -v
 ```
 
 
-## 8. Data Ingestion & Smartphone (Pending)
+## 8. Data Ingestion & Smartphone
+To securely connect the untrusted smartphone to the hospital, we isolate the ingestion traffic from the internal portal traffic.
+
+
+### Split API Architecture (mTLS vs. TLS)
+We cannot reuse the mTLS connection used for `doctors/researchers`. The smartphone is patient-owned and untrusted; we cannot give it a private key that grants network-level access.
+- Internal Portal (Port 8000): `src/hospital/main.py`. Strictly for hospital-issued devices.
+- Edge Ingest (Port 8443): `src/hospital/ingest_app.py` runs standard TLS (server-auth only, no client certs). Exposed to the public internet for phones.
+- This physically isolates ingestion from the doctors' portal. A DDoS or exploit on the ingestion endpoint will not take down the doctors' ability to access patient data. The hospital relies on the sensor's cryptographic signatures (not the network) to reject bad data.
+
+### Cryptography & Replay Protection
+Confidentiality & Integrity (SR-A1): The sensor encrypts the payload using AES-GCM. The phone only sees opaque ciphertext.
+- Non-Repudiation (SR-A2): The sensor digitally signs the plaintext with Ed25519 before encrypting. The hospital verifies the signature using the sensor's public key. The phone cannot forge this.
+- Replay Protection (SR-A2): An attacker could record yesterday's reading and replay it. We add a strictly increasing counter to the sensor and the database. Additionally, we reject messages with a timestamp older than 5 minutes, even if the counter is valid.
+
+### Key Provisioning (SR-A3)
+In production: The factory generating the sensor stores the private keys in the sensor's secure element (e.g., HSM) and uploads the public key to the hospital's device registry. When a patient receives a sensor, the doctor scans the sensor UUID to bind it to the patient.
+
+
+In our PoC: We simulate this factory provisioning by hardcoding the pre-shared AES keys and Ed25519 public keys in data/seed.json and the sensor simulation script.
+
+
+### File Architecture & Reuse
+We reuse the existing database engine, audit logging, and models.
+- New App Entry Point: src/hospital/ingest_app.py
+- New Route: src/hospital/routes/ingest.py
+- New Clients: src/smartphone/main.py and src/sensor/simulate_ingest.py
+
+
+
+
+
+
+
+
+
+
 This section details the skeleton for the remaining PoC features.
 
 The Data Flow :
