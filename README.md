@@ -102,14 +102,25 @@ python -m src.hospital.security.generate_demo_certs
 # Or: python src/hospital/security/generate_demo_certs.py
 ```
 
-### 3. Start Server (with mTLS)
+### 3. Start Servers
+- One is dedicated for the trusted hospital devices (doctors, researchers) and uses mTLS.
+- The other is separate and for the untrusted patients smartphones, TLS only.
+
 ```python
+# Terminal 1: Internal Portal (mTLS, Port 8000)
 python -m uvicorn src.hospital.main:app \
     --host 127.0.0.1 --port 8000 \
     --ssl-keyfile .tls/mtls/hospital.key \
     --ssl-certfile .tls/mtls/hospital.crt \
     --ssl-ca-certs .tls/mtls/ca.crt \
     --ssl-cert-reqs 2
+
+# Terminal 2: Edge Ingest (TLS-only, Port 8443)
+python -m uvicorn src.hospital.ingest_app:app \
+    --host 127.0.0.1 --port 8443 \
+    --ssl-keyfile .tls/mtls/hospital.key \
+    --ssl-certfile .tls/mtls/hospital.crt
+
 ```
 Notes :
 - `--ssl-cert-reqs 2` = `CERT_REQUIRED` (mutual TLS: server verifies client cert)
@@ -489,6 +500,16 @@ We reuse the existing database engine, audit logging, and models.
 - New Route: src/hospital/routes/ingest.py
 - New Clients: src/smartphone/main.py and src/sensor/simulate_ingest.py
 
+
+
+
+`/ingest` :
+1. Verify sensor exists and fetch its public key
+2. Per-sensor rate-limiting
+3. Decrypt, verify signature
+4. Replay Protection (Counter + Timestamp)
+5. Save measurement to database
+6. Audit log whether sucessful or Decryption failed (tampered data) or JSON error
 
 
 

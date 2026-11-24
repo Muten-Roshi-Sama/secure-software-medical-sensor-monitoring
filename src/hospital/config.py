@@ -32,6 +32,11 @@ RATE_LIMIT_DOCTOR_PER_IP = int(os.getenv("RATE_LIMIT_DOCTOR_PER_IP", 60))
 RATE_LIMIT_RESEARCHER_PER_IP = int(os.getenv("RATE_LIMIT_RESEARCHER_PER_IP", 30))
 
 
+# Ingest
+RATE_LIMIT_INGEST_PER_IP = int(os.getenv("RATE_LIMIT_INGEST_PER_IP", 120)) # 120 req/min per IP
+RATE_LIMIT_INGEST_PER_SENSOR = int(os.getenv("RATE_LIMIT_INGEST_PER_SENSOR", 20)) # 20 req/min per sensor
+
+
 # --- Redis ----
 #   Dev, "memory://" uses RAM. 
 #   Prod, use "redis://localhost:6379".
