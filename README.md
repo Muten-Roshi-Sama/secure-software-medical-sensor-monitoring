@@ -90,7 +90,7 @@ The hospital server is split into three layers, which keeps security-critical co
 python3 --version
 python3 -m venv venv
 source venv/bin/activate
-# (on Windows, use: .\venv\Scripts\activate)
+# Windows PowerShell: create with py -3.11 -m venv venv, then run .\venv\Scripts\Activate.ps1
 pip install --upgrade pip
 pip install -r requirements.txt
 ```
@@ -127,7 +127,8 @@ $tls = ".runtime/sensor-demo/tls"
 python -m uvicorn src.hospital.main:app --host 127.0.0.1 --port 8000 --ssl-keyfile "$tls/hospital.key" --ssl-certfile "$tls/hospital.crt" --ssl-ca-certs "$tls/ca.crt" --ssl-cert-reqs 2
 ```
 
-**Terminal 2 — start the relay.** It forwards encrypted sensor messages to
+**Terminal 2 — start the relay once the hospital reports `Application startup complete`.**
+It forwards encrypted sensor messages to
 `https://localhost:8000/ingest` using its smartphone client certificate.
 
 ```powershell
@@ -135,7 +136,7 @@ $env:HOSPITAL_TLS_DIR = ".runtime/sensor-demo/tls"
 python -m uvicorn src.smartphone.main:app --host 127.0.0.1 --port 8001
 ```
 
-**Terminal 3 — send a reading and read it as the assigned doctor.**
+**Terminal 3 — once the relay is ready, send a reading and read it as the assigned doctor.**
 
 ```powershell
 python -m src.sensor.main --state .runtime/sensor-demo/sensor/sensor-abc-123.sqlite3
@@ -174,8 +175,11 @@ the client present certificates.
 ### Pytest
 ```bash
 # Run all tests
-pytest tests/ -v
+python -m pytest tests/ -v
 ```
+Run the tests in terminal 3 with the venv active. The tests start their own servers.
+`tests/hospital/routes/test_ingest.py` sends a reading through the relay over real
+mTLS, reads it back as the doctor, and checks replay rejection and rollback.
 The existing file `tests/hospital/security/test_tls.py` uses real TLS connections.
 The tests verify trusted connections, rejection of missing or untrusted client
 certificates, rejection of untrusted servers and incorrect hostnames, and
@@ -418,6 +422,17 @@ pytest tests/hospital/routes/test_patient.py -v
 
 
 ### 5. Data Ingestion (Sensor Simulation)
+The sensor saves its next counter before encrypting the reading with AES-GCM.
+It sends the encrypted packet to the relay over local HTTP to simulate BLE.
+The relay forwards it over mTLS using its own client certificate. It never
+loads the sensor key or decrypts the reading.
+
+At `POST /ingest`, the hospital authenticates and decrypts the packet, checks
+its timestamp and sensor type, and rejects a counter at or below the last
+accepted counter for that sensor. One SQLite transaction stores the reading,
+research row, new counter and audit entry. After commit, the hospital returns
+a receipt. The sensor verifies its MAC against the exact packet it sent.
+
 Use the [three-terminal demo](#start-the-server-with-mtls) to send a reading.
 
 TODO :

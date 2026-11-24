@@ -165,24 +165,16 @@ def _receipt_key(key: bytes) -> bytes:
     return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=RECEIPT_INFO).derive(key)
 
 
-def _receipt_body(packet: Envelope) -> dict:
-    return {
+def make_receipt(key: bytes, packet: Envelope) -> Receipt:
+    """Build the authenticated receipt that the hospital returns after commit."""
+    packet = Envelope.model_validate(packet)
+    body = {
         "version": 1,
         "sensor_id": packet.sensor_id,
         "counter": packet.counter,
         "packet_sha256": packet_digest(packet),
         "status": "stored",
     }
-
-
-def make_receipt(key: bytes, packet: Envelope) -> Receipt:
-    """Hospital calls this only after authentication and a durable DB commit.
-
-    A shared-key MAC authenticates the hospital to this trusted sensor; it is
-    not a publicly verifiable signature or proof against a compromised sensor.
-    """
-    packet = Envelope.model_validate(packet)
-    body = _receipt_body(packet)
     mac = hmac.new(_receipt_key(key), canonical_json(body), hashlib.sha256).digest()
     return Receipt(**body, mac=base64.b64encode(mac).decode("ascii"))
 
@@ -190,16 +182,11 @@ def make_receipt(key: bytes, packet: Envelope) -> Receipt:
 def verify_receipt(key: bytes, packet: Envelope, receipt: Receipt | dict) -> None:
     """Accept only an authentic 'stored' receipt for this exact packet."""
     try:
-        packet = Envelope.model_validate(packet)
         receipt = Receipt.model_validate(receipt)
-        expected_body = _receipt_body(packet)
-        body = receipt.model_dump(exclude={"mac"})
-        if body != expected_body:
+        expected = make_receipt(key, packet)
+        if receipt.model_dump(exclude={"mac"}) != expected.model_dump(exclude={"mac"}):
             raise ValueError("Receipt belongs to another packet.")
-        expected_mac = hmac.new(
-            _receipt_key(key), canonical_json(body), hashlib.sha256
-        ).digest()
-        if not hmac.compare_digest(expected_mac, decode_base64(receipt.mac)):
+        if not hmac.compare_digest(receipt.mac, expected.mac):
             raise ValueError("Invalid receipt MAC.")
     except (ValidationError, ValueError, TypeError):
         raise AuthenticationError("No authentic hospital receipt for this packet.") from None

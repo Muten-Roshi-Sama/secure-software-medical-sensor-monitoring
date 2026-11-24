@@ -1,4 +1,4 @@
-"""Small bounded-body ASGI middleware shared by phone and hospital.
+"""Limit request body size and read time on the smartphone relay.
 
 The body is checked before FastAPI/Pydantic parses it. This also bounds bodies
 without Content-Length, including chunked HTTP requests. It is not a complete
