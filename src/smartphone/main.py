@@ -11,8 +11,10 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 app = FastAPI(title="Smartphone Relay (Untrusted)")
 
 # The Hospital Edge Ingest endpoint (TLS-only, no client certs)
+# Resolve paths dynamically so it works from the project root
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
+CA_CERT = os.path.join(ROOT_DIR, ".tls/mtls/ca.crt")
 HOSPITAL_URL = "https://localhost:8443/api/ingest"
-CA_CERT = ".tls/mtls/ca.crt"
 
 class BLEData(BaseModel):
     sensor_uuid: str

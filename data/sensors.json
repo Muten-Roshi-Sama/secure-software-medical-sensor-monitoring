@@ -1,0 +1,14 @@
+{
+  "sensor-abc-123": {
+    "aes_key_hex": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "ed25519_private_key_hex": "43ed0377da1411a5f8f2ebf2a411b0e26504d5704295d7b42ad7999f8048934c"
+  },
+  "sensor-def-456": {
+    "aes_key_hex": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+    "ed25519_private_key_hex": "625f281c8d0c3bdc3c56d5b8aa1042f08906914418ba56eaadb5e656ce4b0076"
+  },
+  "sensor-ghi-789": {
+    "aes_key_hex": "1111111122222222333333334444444455555555666666667777777788888888",
+    "ed25519_private_key_hex": "c111ce806d2765ebe9ef8158ab16389850dedbe9b5aac9aace8c83f4a0a7cfe5"
+  }
+}

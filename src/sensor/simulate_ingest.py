@@ -7,30 +7,32 @@ import requests
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-# 1. Provisioned Keys (SR-A3)
-SENSOR_UUID = "sensor-abc-123"
-AES_KEY_HEX = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-ED25519_PRIVATE_KEY_HEX = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
-
-# The Smartphone Relay acts as the BLE receiver
+# Load sensor keys from the simulated secure hardware
+SENSORS_FILE = os.path.join(os.path.dirname(__file__), "../../data/sensors.json")
 SMARTPHONE_URL = "http://localhost:8001/ble"
 
-def generate_payload(reading: str, counter: int = None, timestamp: int = None):
+def load_sensor_keys(sensor_uuid: str):
+    with open(SENSORS_FILE, "r") as f:
+        data = json.load(f)
+        return data[sensor_uuid]
+
+def generate_payload(sensor_uuid: str, reading: str, counter: int = None, timestamp: int = None):
     """Generates the encrypted and signed payload."""
+    keys = load_sensor_keys(sensor_uuid)
+    
     if counter is None:
         counter = int(time.time())
     if timestamp is None:
         timestamp = int(time.time())
 
-    # 1. Create the plaintext payload
     inner_data = {
         "reading": reading,
         "counter": counter,
         "timestamp": timestamp
     }
     
-    # 2. Sign the payload (SR-A2)
-    priv_key_bytes = bytes.fromhex(ED25519_PRIVATE_KEY_HEX)
+    # 1. Sign the payload (SR-A2)
+    priv_key_bytes = bytes.fromhex(keys["ed25519_private_key_hex"])
     priv_key = Ed25519PrivateKey.from_private_bytes(priv_key_bytes)
     payload_to_sign = f"{reading}|{counter}|{timestamp}".encode('utf-8')
     signature = priv_key.sign(payload_to_sign)
@@ -38,21 +40,21 @@ def generate_payload(reading: str, counter: int = None, timestamp: int = None):
     inner_data["signature"] = signature.hex()
     plaintext_json = json.dumps(inner_data).encode('utf-8')
 
-    # 3. Encrypt with AES-GCM (SR-A1)
-    aes_key = bytes.fromhex(AES_KEY_HEX)
+    # 2. Encrypt with AES-GCM (SR-A1)
+    aes_key = bytes.fromhex(keys["aes_key_hex"])
     aesgcm = AESGCM(aes_key)
     nonce = os.urandom(12)
     ciphertext = aesgcm.encrypt(nonce, plaintext_json, None)
 
-    # 4. Return opaque payload
     return {
-        "sensor_uuid": SENSOR_UUID,
+        "sensor_uuid": sensor_uuid,
         "nonce": base64.b64encode(nonce).decode('utf-8'),
         "ciphertext": base64.b64encode(ciphertext).decode('utf-8')
     }
 
 def send_reading():
-    payload = generate_payload(reading="HR:85")
+    sensor_uuid = "sensor-abc-123"
+    payload = generate_payload(sensor_uuid, reading="HR:85")
     print(f"[Sensor] Sending encrypted reading to smartphone (BLE)...")
     
     try:

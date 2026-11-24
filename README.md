@@ -502,32 +502,59 @@ We reuse the existing database engine, audit logging, and models.
 
 
 
-Sensor :
-- holds its pre-shared AES key and its Ed25519 private key. (see `/data/sensors.json`)
-1. Generates payload, encrypt it and sends the opaque payload to the smartphone endpoint
+### The Flow
 
+**1. Sensor (`src/sensor/simulate_ingest.py`)**
+- Holds its pre-shared AES key and its Ed25519 private key (simulated in `data/sensors.json`).
+- Generates a reading, increments a counter, and adds a timestamp.
+- Signs the data using Ed25519.
+- Encrypts the data + signature using AES-GCM.
+- Sends the opaque payload to the smartphone endpoint (simulated BLE).
 
-Smartphone relay :
-- small FastAPI server to simulate the BLE connection.
-- blindly forwards the data to the Hospital's
+**2. Smartphone Relay (`src/smartphone/main.py`)**
+- A small FastAPI server that listens on port 8001 (simulating the BLE connection).
+- It blindly forwards the ciphertext to the Hospital's Edge API. It has no keys and cannot decrypt or forge the data.
+- *Demo Feature:* Exposes a `GET /inspect` endpoint to visually prove to the audience that the phone only sees unreadable ciphertext.
 
-
-Hospital `/ingest` endpoint :
-1. Verify sensor exists and fetch its public key
-2. Per-sensor rate-limiting
-3. Decrypt, verify signature
-4. Replay Protection (Counter + Timestamp)
+**3. Hospital `/api/ingest` Endpoint (`src/hospital/routes/ingest.py`)**
+1. Verify sensor exists and fetch its AES and Ed25519 public keys from the database. Rejects unknown sensors (403).
+2. Per-sensor rate-limiting with SlowAPI IP limit (120/min) to prevent DDoS.
+3. Decrypts using AES-GCM. If the tag fails (tampered), it logs an audit failure and returns 400. Verifies the Ed25519 signature. If invalid, it logs and returns 400.
+4. Replay Protection (Counter + Timestamp) : Checks the strictly increasing counter against the DB. Checks the timestamp to ensure it is not older than 5 minutes.
 5. Save measurement to database
 6. Audit log whether sucessful or Decryption failed (tampered data) or JSON error
 
 
 
+### Generate the sensors asymetric keys
+```bash
+# Generate the keys
+python scripts/sensors-keys/generate_sensor_keypair.py 
+
+# Verify all keypairs match within the /data folder
+python scripts/sensors-keys/verify_sensors_keypair.py 
+```
+Then :
+- Paste the Public key into `data/seed.json`.
+- Paste the Private key into `data/sensors.json`.
+
+
+
+
 
 ### Pytest
-File within `tests/hospital/security/test_ingest.py`
+File: `tests/hospital/security/test_ingest.py`
 
-- add here, using the same templates as with auth, audit logging,... what each pytest function and to which requirement it satisfies/proves.
+- `test_valid_ingest_success`: Proves a valid encrypted and signed payload is accepted, decrypted, and stored in the database (Validates SR-A1, SR-A2).
+- `test_unknown_sensor_rejected`: Proves the server rejects data from a UUID not registered in the database (Validates SR-A3).
+- `test_tampered_ciphertext_rejected`: Negative scenario; flips a byte in the ciphertext. The AES-GCM tag fails, and the server rejects the data with a 400 (Validates SR-A1 / Integrity).
+- `test_invalid_signature_rejected`: Negative scenario; simulates an attacker who stole the AES key and encrypted fake data ("HR:40") but cannot forge the Ed25519 signature. The server rejects it (Validates SR-A2 / Origin Authentication).
+- `test_replay_attack_rejected`: Negative scenario; sends the exact same valid payload twice. The second attempt fails the counter check and returns 409 Conflict (Validates SR-A2 / Replay Protection).
+- `test_old_timestamp_rejected`: Negative scenario; generates a perfectly valid, signed payload but sets the timestamp to 10 minutes in the past. The server rejects it (Validates SR-A2 / Freshness).
 
+```bash
+pytest tests/hospital/security/test_ingest.py -v
+```
 
 
 
