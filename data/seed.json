@@ -7,9 +7,20 @@
     { "username": "researcher_alice", "role": "researcher", "password": "password123" }
   ],
   "sensors": [
-    { "sensor_uuid": "sensor-abc-123", "patient_username": "patient_john", "sensor_type": "heart_rate" },
-    { "sensor_uuid": "sensor-def-456", "patient_username": "patient_john", "sensor_type": "blood_pressure" },
-    { "sensor_uuid": "sensor-ghi-789", "patient_username": "patient_jane", "sensor_type": "heart_rate" }
+    { 
+      "sensor_uuid": "sensor-abc-123", 
+      "patient_username": "patient_john", 
+      "sensor_type": "heart_rate",
+      "aes_key_hex": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "ed25519_public_key_hex": "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29"
+    },
+    { 
+      "sensor_uuid": "sensor-def-456", 
+      "patient_username": "patient_john", 
+      "sensor_type": "blood_pressure",
+      "aes_key_hex": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+      "ed25519_public_key_hex": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+    }
   ],
   "doctor_assignments": [
     { "doctor_username": "dr_smith", "patient_username": "patient_john" },

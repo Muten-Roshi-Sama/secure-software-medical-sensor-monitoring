@@ -45,6 +45,10 @@ class Sensor(SQLModel, table=True):
     sensor_uuid: str = Field(unique=True, index=True)
     sensor_type: str
     patient_id: int = Field(foreign_key="users.id")
+
+    # Public key
+    aes_key_hex: str
+    ed25519_public_key_hex: str
     
     patient: Optional[User] = Relationship(back_populates="sensors")
     measurements: List["Measurement"] = Relationship(back_populates="sensor")
@@ -61,6 +65,9 @@ class Measurement(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     sensor_id: int = Field(foreign_key="sensors.id")
     value: str
+
+    counter: int = Field(default=0, index=True)  # against replay attacks
+
     # Notice the type hint is just 'datetime' (the class), and the default uses timezone.utc
     recorded_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     
