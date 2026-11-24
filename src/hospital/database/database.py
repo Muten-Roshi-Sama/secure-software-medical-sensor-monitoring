@@ -34,7 +34,13 @@ def seed_db():
         for s in seed_data["sensors"]:
             patient = session.exec(select(User).where(User.username == s["patient_username"])).first()
             if patient:
-                session.add(Sensor(sensor_uuid=s["sensor_uuid"], sensor_type=s["sensor_type"], patient_id=patient.id))
+                session.add(Sensor(
+                    sensor_uuid=s["sensor_uuid"], 
+                    sensor_type=s["sensor_type"], 
+                    patient_id=patient.id,
+                    aes_key_hex=s["aes_key_hex"],
+                    ed25519_public_key_hex=s["ed25519_public_key_hex"]
+                ))
         
         for assignment in seed_data["doctor_assignments"]:
             doctor = session.exec(select(User).where(User.username == assignment["doctor_username"])).first()

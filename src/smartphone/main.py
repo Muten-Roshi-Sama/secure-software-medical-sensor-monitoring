@@ -1,0 +1,56 @@
+# src/smartphone/main.py
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+import requests
+import uvicorn
+import urllib3
+
+# Suppress self-signed cert warnings for the PoC (since we use our own CA)
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+app = FastAPI(title="Smartphone Relay (Untrusted)")
+
+# The Hospital Edge Ingest endpoint (TLS-only, no client certs)
+HOSPITAL_URL = "https://localhost:8443/api/ingest"
+CA_CERT = ".tls/mtls/ca.crt"
+
+class BLEData(BaseModel):
+    sensor_uuid: str
+    nonce: str
+    ciphertext: str
+
+# Keep the last received packet in memory just for the demo presentation
+last_received = {}
+
+@app.post("/ble")
+def receive_ble(data: BLEData):
+    global last_received
+    last_received = data.model_dump()
+    
+    print("\n[Phone] Received BLE packet!")
+    print(f"[Phone] Opaque payload: {data.ciphertext[:20]}...")
+    print("[Phone] I have no AES key, so I cannot read this.")
+    
+    # Forward to the hospital
+    print("[Phone] Forwarding to Hospital Edge API...")
+    try:
+        # verify=CA_CERT ensures the phone verifies the server (SR-A6)
+        res = requests.post(HOSPITAL_URL, json=data.model_dump(), verify=CA_CERT)
+        return {"status": "relayed", "hospital_response": res.json()}
+    except Exception as e:
+        print(f"[Phone] Hospital unreachable: {e}")
+        raise HTTPException(status_code=502, detail="Hospital unreachable")
+
+# Demo Endpoint: Proves the phone cannot read the data
+@app.get("/inspect")
+def inspect():
+    if not last_received:
+        return {"message": "No data received yet"}
+    return {
+        "message": "This is all the phone sees. Good luck reading it.",
+        "sensor_uuid": last_received["sensor_uuid"],
+        "ciphertext": last_received["ciphertext"]
+    }
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=8001)

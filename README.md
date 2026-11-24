@@ -496,14 +496,23 @@ In our PoC: We simulate this factory provisioning by hardcoding the pre-shared A
 
 ### File Architecture & Reuse
 We reuse the existing database engine, audit logging, and models.
-- New App Entry Point: src/hospital/ingest_app.py
-- New Route: src/hospital/routes/ingest.py
-- New Clients: src/smartphone/main.py and src/sensor/simulate_ingest.py
+- New App Entry Point: `src/hospital/ingest_app.py`
+- New Route: `src/hospital/routes/ingest.py`
+- New Clients: `src/smartphone/main.py` and `src/sensor/simulate_ingest.py`
 
 
 
+Sensor :
+- holds its pre-shared AES key and its Ed25519 private key. (see `/data/sensors.json`)
+1. Generates payload, encrypt it and sends the opaque payload to the smartphone endpoint
 
-`/ingest` :
+
+Smartphone relay :
+- small FastAPI server to simulate the BLE connection.
+- blindly forwards the data to the Hospital's
+
+
+Hospital `/ingest` endpoint :
 1. Verify sensor exists and fetch its public key
 2. Per-sensor rate-limiting
 3. Decrypt, verify signature
@@ -512,6 +521,20 @@ We reuse the existing database engine, audit logging, and models.
 6. Audit log whether sucessful or Decryption failed (tampered data) or JSON error
 
 
+
+
+### Pytest
+File within `tests/hospital/security/test_ingest.py`
+
+- add here, using the same templates as with auth, audit logging,... what each pytest function and to which requirement it satisfies/proves.
+
+
+
+
+
+Changelog :
+- Database Models updated to include sensors public key and Measurement Counters.
+- New route : `ingest.py`, uses TLS, separate from Doctor/researcher endpoints.
 
 
 
