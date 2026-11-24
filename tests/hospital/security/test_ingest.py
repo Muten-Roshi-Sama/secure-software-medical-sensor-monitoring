@@ -25,7 +25,7 @@ with open(SENSORS_FILE, "r") as f:
 
 def test_valid_ingest_success():
     """Positive: A valid encrypted and signed payload is accepted and stored."""
-    payload = generate_payload("sensor-abc-123", reading="HR:85")
+    payload = generate_payload("sensor-abc-123", reading="HR:85", counter=1000)
     response = client.post("/api/ingest", json=payload)
     
     assert response.status_code == 200
@@ -34,13 +34,13 @@ def test_valid_ingest_success():
     with Session(engine) as session:
         m = session.exec(select(Measurement).order_by(Measurement.id.desc())).first()
         assert m.value == "HR:85"
+        assert m.counter == 1000  # Verify the counter was saved
         
         log = session.exec(
             select(AuditLog).where(AuditLog.action == "ingest").order_by(AuditLog.id.desc())
         ).first()
         assert log.result == "success"
         assert log.actor_username == "sensor:sensor-abc-123"
-
 
 def test_unknown_sensor_rejected():
     """Negative: Unregistered sensor is rejected."""
@@ -117,7 +117,8 @@ def test_invalid_signature_rejected():
 
 def test_replay_attack_rejected():
     """Negative: Sending the exact same payload twice triggers replay protection."""
-    payload = generate_payload("sensor-abc-123", reading="HR:85")
+    # Use a unique counter to avoid collision with other tests
+    payload = generate_payload("sensor-abc-123", reading="HR:85", counter=2000)
     
     res1 = client.post("/api/ingest", json=payload)
     assert res1.status_code == 200
@@ -137,7 +138,8 @@ def test_replay_attack_rejected():
 def test_old_timestamp_rejected():
     """Negative: Message with a timestamp > 5 minutes old is rejected."""
     old_time = int(time.time()) - 600  # 10 minutes in the past
-    payload = generate_payload("sensor-abc-123", reading="HR:85", timestamp=old_time)
+    # Use a unique counter (higher than previous tests) so it passes replay check
+    payload = generate_payload("sensor-abc-123", reading="HR:85", counter=3000, timestamp=old_time)
     
     response = client.post("/api/ingest", json=payload)
     assert response.status_code == 409

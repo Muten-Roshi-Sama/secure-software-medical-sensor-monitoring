@@ -37,7 +37,7 @@ def test_startup_adds_audit_table_without_changing_existing_data(tmp_path, monke
         with Session(test_engine) as session:
             session.add(User(id=1, username="test_patient", role="patient", password_hash="test-hash"))
             session.add(User(id=2, username="test_doctor", role="doctor", password_hash="test-hash"))
-            session.add(Sensor(id=1, sensor_uuid="test-sensor", sensor_type="heart_rate", patient_id=1))
+            session.add(Sensor(id=1, sensor_uuid="test-sensor", sensor_type="heart_rate", patient_id=1, aes_key_hex="00" * 32, ed25519_public_key_hex="00" * 32,))
             session.add(DoctorPatientLink(doctor_id=2, patient_id=1))
             session.add(Measurement(sensor_id=1, value="85"))
             session.add(AnonymMeasurement(sensor_type="heart_rate", value="85"))
