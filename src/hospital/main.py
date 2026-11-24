@@ -27,7 +27,6 @@ async def lifespan(app: FastAPI):
 
 # --------------------------------------------------------------
 app = FastAPI(title="Hospital Secure Server", lifespan=lifespan)
-register_rate_limiting(app)
 
 register_rate_limiting(app)          # register redis rate limiting, the routes below implement it.
 

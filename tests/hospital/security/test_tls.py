@@ -1,3 +1,6 @@
+# tests/hospital/security/test_tls.py
+
+# stdlib
 import hashlib
 import socket
 import ssl
@@ -5,20 +8,26 @@ import threading
 import time
 from datetime import timedelta
 
+# libs
 import pytest
 import requests
 import uvicorn
 from cryptography import x509
 from sqlmodel import Session, select
 
-from src.doctor import main as doctor_client
-from src.hospital.security.audit import verify_log_chain
-from src.hospital.database import engine
-from src.hospital.security.generate_demo_certs import generate_certificates
+# internal - app & clients
 from src.hospital.main import app
-from src.hospital.database import AuditLog
-from tests.hospital.conftest import DOCTOR_HOUSE, DOCTOR_SMITH, PATIENT_JOHN, RESEARCHER_ALICE
+from src.doctor import main as doctor_client
 
+# internal - database
+from src.hospital.database import engine, AuditLog
+
+# internal - security
+from src.hospital.security.audit import verify_log_chain
+from src.hospital.security.generate_demo_certs import generate_certificates
+
+# internal - tests
+from tests.hospital.conftest import DOCTOR_HOUSE, DOCTOR_SMITH, PATIENT_JOHN, RESEARCHER_ALICE
 
 @pytest.fixture(scope="module")
 def certificates(tmp_path_factory):

@@ -10,7 +10,7 @@ sqlmodel
 
 # ---- Libs -----
 cryptography
-passlib[argon2]
+# passlib[argon2]
 
 # ---- Auth & JWT ----
 bcrypt

@@ -24,6 +24,7 @@ from src.hospital.config import (
     JWT_SECRET_KEY, JWT_ALGORITHM,
     LOGIN_FAILURE_WINDOW_MINUTES, LOGIN_FAILURE_THRESHOLD,
     RATE_LIMIT_REFRESH_PER_IP,
+    RATE_LIMIT_LOGIN_PER_IP,
 )
 
 
@@ -57,7 +58,7 @@ def _count_recent_login_failures(session, username: str) -> int:
 
 # ----------- Login ---------------
 @router.post("/login")
-@limiter.limit(f"{RATE_LIMIT_REFRESH_PER_IP}/minute")
+@limiter.limit(f"{RATE_LIMIT_LOGIN_PER_IP}/minute")
 def login(request: Request, response: Response, body: LoginRequest):
     with Session(engine) as session:
 

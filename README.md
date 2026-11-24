@@ -110,7 +110,7 @@ never overwrites keys. To renew, pass a new directory (e.g. `.tls/mtls-next`)
 and update the server paths plus the client's `HOSPITAL_TLS_DIR`.
 
 ```bash
-python -m src.hospital.generate_demo_certs
+python -m src.hospital.security.generate_demo_certs
 ```
 
 **Step 2 — start uvicorn with client-cert verification.**
@@ -126,6 +126,14 @@ python -m uvicorn src.hospital.main:app \
 
 The API is at `https://localhost:8000`.
 
+
+Run all tests :
+```bash
+pytest /tests v
+```
+
+
+
 **Step 3 — run a client** (second terminal, venv activated):
 
 ```bash
@@ -140,7 +148,14 @@ user role by itself.
 
 ### TLS Design
 Normal TLS authenticates only the server. We use **mTLS**: both the server and
-the client present certificates.
+the client present certificates. Uvicorn serves HTTPS by terminating TLS. Both the server and the clients present certificates signed by a local demo CA, enforcing mutual TLS (mTLS).
+
+
+Flow :
+- `generate_demo_certs.py` creates the local CA, a server certificate for localhost, and client certificates for the doctor and researcher.
+- Uvicorn is started with --ssl-cert-reqs 2 (CERT_REQUIRED), rejecting connections that lack a valid client certificate.
+- Clients (the doctor CLI and the test session) verify the server's CA and hostname, and present their own client certificate.
+- The TLS layer authenticates the device. It does not replace the JWT login; role checks and object-level authorizations remain enforced after the handshake.
 
 | Requirement | Channel | Mechanism |
 | --- | --- | --- |
@@ -150,6 +165,10 @@ the client present certificates.
 The distinction matters: a doctor's laptop is trusted enough to hold a client
 certificate; a smartphone is not.
 
+
+- `generate_demo_certs.py` acts as our own internal CA,
+- the CA certificate is used to sign the Server certificate (`hospital.crt` and `hospital.key`) and the client certificates (`doctor.crt` and `researcher.crt`). Both are valid for only 24h.
+
 **Out of scope :**
 - CA management (automated renewal, revocation, OCSP/CRL)
 - Key custody in an HSM / KMS
@@ -157,6 +176,19 @@ certificate; a smartphone is not.
 - Network segmentation
 - TLS version floor enforcement (uvicorn negotiates 1.2/1.3)
 
+
+pytest :
+- `test_https_health_and_doctor_client`: Proves a trusted client can complete an mTLS handshake, reach the health endpoint, and run the full doctor CLI flow to fetch patient data over HTTPS (Validates SR-A7).
+- `test_https_researcher_endpoint`: Proves the researcher client certificate establishes a valid channel and can access the anonymized dataset (Validates SR-A7).
+- `test_mtls_authorized_read_is_logged`: Proves that a successful read over mTLS still produces a correct, hash-chained audit entry (Validates SR-D1).
+- `test_doctor_rejects_untrusted_certificate`: Negative scenario; a client that does not trust the server's CA aborts the handshake with CERTIFICATE_VERIFY_FAILED (Validates SR-A7 / server authentication).
+- `test_doctor_rejects_wrong_hostname`: Negative scenario; a trusted certificate presented for the wrong hostname is rejected (Validates SR-A7 / strict certificate validation).
+- `test_hospital_rejects_invalid_client_certificate`: Negative scenario; the server refuses connections with a missing, untrusted, or role-mismatched (server-only) client certificate (Validates SR-A7 / CERT_REQUIRED).
+- `test_client_certificate_does_not_replace_login`: Proves a valid client certificate does not bypass login or password verification (Validates SR-C1 / transport ≠ user identity).
+- `test_mtls_preserves_roles`: Negative scenario; even with a valid client certificate, cross-role access (e.g., a researcher calling a doctor route) is still rejected with 403 (Validates SR-C3).
+- `test_mtls_preserves_doctor_patient_permissions`: Negative scenario; object-level authorization still blocks a doctor from reading an unassigned patient's data over mTLS (Validates SR-C3).
+- `test_demo_certificates_are_short_lived`: Asserts that generated server and client certificates expire within 24 hours (Validates SR-A7 / short-lived certificates).
+- `test_certificate_generation_refuses_overwrite`: Asserts that the certificate generator will not overwrite an existing CA or key directory (Validates SR-A7 / key management hygiene).
 
 
 ### Pytest
