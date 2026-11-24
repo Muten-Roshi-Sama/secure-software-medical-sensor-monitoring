@@ -1,24 +1,24 @@
 flowchart LR
     %% DEFINICIJA ELEMENTOV Z OZNAKAMI
-    Sensor["Sensor\n[D1, T12]"]
-    Phone["Phone\n[T3, I3, D3]"]
-    Server["Server\n[T4, R6, I4, D5]"]
-    Database["Database\n[T6, I6, D7]"]
+    Sensor["Sensor\n[D1, T9]"]
+    Phone["Phone\n[T3, I3, D2]"]
+    Server["Server\n[T4, R6, I4, D3]"]
+    Database["Database\n[T6, I6, D4]"]
     Administrator["Administrator"]
-    SecureLogging["Secure Logging\n[T11, D12]"]
+    SecureLogging["Secure Logging\n[T8, D8]"]
     DoctorPortal["Doctor Portal\n[E1]"]
     ResearcherPortal["Researcher Portal\n[E2]"]
     PatientPortal["Patient Portal\n[E3]"]
 
     %% POVEZAVE Z OZNAKAMI GROŽENJ
-    Sensor ---|"S1, S8, T1\nR1, I1"| Phone
-    Phone ---|"S2, S6, T2\nR2, I2"| Server
-    Server ---|"S10, S11"| Administrator
-    
-    Server ---|"S7, S7.2, T5\nR9, I5"| Database
-    
+    Sensor ---|"S1, S12, T1\nR1, I1"| Phone
+    Phone ---|"S2, S9, T2\nR2, I2"| Server
+    Server ---|"S14, S15"| Administrator
+
+    Server ---|"S10, S11, T5\nR8, I5"| Database
+
     %% Vse povezave portalov in beleženja gredo sedaj na Database
-    Database ---|"S9, T10, R7"| SecureLogging
-    Database ---|"S3, S3.2, R3, D8"| DoctorPortal
-    Database ---|"S4, S4.2, R4, D9"| ResearcherPortal
-    Database ---|"S5, S5.2, R5, D10"| PatientPortal
+    Database ---|"S13, T7, R7"| SecureLogging
+    Database ---|"S3, S4, R3, D5"| DoctorPortal
+    Database ---|"S5, S6, R4, D6"| ResearcherPortal
+    Database ---|"S7, S8, R5, D7"| PatientPortal
