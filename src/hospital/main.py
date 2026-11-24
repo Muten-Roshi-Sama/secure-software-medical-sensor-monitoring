@@ -11,7 +11,7 @@ from .database import (
     AuditLog,
 )
 # routes
-from .routes import auth, doctor, patient, researcher
+from .routes import auth, doctor, patient, researcher, ingest
 # security
 from .security.audit import verify_log_chain
 from .security.rate_limit import register_rate_limiting
@@ -35,6 +35,7 @@ app.include_router(auth.router)
 app.include_router(doctor.router)
 app.include_router(patient.router)
 app.include_router(researcher.router)
+app.include_router(ingest.router)
 
 # ================== Dev Router ============================
 @app.get("/")

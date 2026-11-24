@@ -14,15 +14,15 @@ from ..database import engine, AuditLog, User
 
 
 
-# Protect the full audit transaction within this server process.
-_audit_lock = threading.Lock()
+# Ingest holds this lock across its database write and the nested log_action call.
+audit_lock = threading.RLock()
 
 ZERO_HASH = "0" * 64
 
 def _write_log(session: Session, *, actor: Optional[User], actor_username: Optional[str],
                action: str, resource_type: Optional[str], resource_id: Optional[int],
                result: str, details: Optional[str]) -> AuditLog:
-    with _audit_lock:
+    with audit_lock:
         last = session.exec(select(AuditLog).order_by(AuditLog.id.desc())).first()
         prev_hash = last.entry_hash if last else ZERO_HASH
 
@@ -55,7 +55,11 @@ def _write_log(session: Session, *, actor: Optional[User], actor_username: Optio
             entry_hash=entry_hash,
         )
         session.add(log)
-        session.commit()  # Keep the lock until the entry is visible to other sessions.
+        try:
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
         return log
 
 def log_action(session: Session, *, actor: Optional[User] = None, actor_username: Optional[str] = None,

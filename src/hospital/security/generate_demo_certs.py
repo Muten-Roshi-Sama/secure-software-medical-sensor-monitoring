@@ -17,7 +17,7 @@ def generate_certificates(directory):
     ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Hospital Demo CA")])
     valid_from = datetime.now(timezone.utc) - timedelta(minutes=1)
 
-    for name in ("ca", "hospital", "doctor", "researcher"):
+    for name in ("ca", "hospital", "doctor", "researcher", "smartphone"):
         is_ca = name == "ca"
         key = ca_key if is_ca else rsa.generate_private_key(public_exponent=65537, key_size=2048)
         subject = ca_name if is_ca else x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])

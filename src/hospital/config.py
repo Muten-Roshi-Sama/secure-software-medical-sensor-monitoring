@@ -38,5 +38,5 @@ RATE_LIMIT_RESEARCHER_PER_IP = int(os.getenv("RATE_LIMIT_RESEARCHER_PER_IP", 30)
 REDIS_URL = os.getenv("REDIS_URL", "memory://")
 
 # --- DATA INGESTION (Sensor Encryption) ---
-#   Must match the key used by the sensor/smartphone. 
-INGEST_SHARED_SECRET_KEY = bytes.fromhex(os.getenv("INGEST_SHARED_SECRET_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"))
+# Hospital-only registry of provisioned per-sensor keys.
+HOSPITAL_SENSOR_KEYS = os.getenv("HOSPITAL_SENSOR_KEYS")

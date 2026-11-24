@@ -14,9 +14,10 @@ def drop_db():
     SQLModel.metadata.drop_all(engine)
     print("[!] Database dropped.")
 
-def seed_db():
-    SQLModel.metadata.create_all(engine)
-    with Session(engine) as session:
+def seed_db(db_engine=None):
+    db_engine = db_engine if db_engine is not None else engine
+    SQLModel.metadata.create_all(db_engine)
+    with Session(db_engine) as session:
         if session.exec(select(User)).first():
             return
 

@@ -57,8 +57,8 @@
 ├── /doctor                  # CLI Client: mTLS + login + fetch patient data
 ├── /researcher              # CLI Client (empty; route covered by tests)
 ├── /sensor
-│   └── simulate_ingest.py   # Simulates the sensor encrypting and sending data
-├── /smartphone              # TODO: Emulates untrusted relay
+│   └── main.py              # Sends one encrypted reading
+├── /smartphone              # Forwards encrypted readings to the hospital
 └── /hospital
     ├── main.py              # FastAPI entry point & Lifespan
     ├── generate_demo_certs.py  # Creates local demo CA + server/client certs
@@ -103,34 +103,49 @@ pip install -r requirements.txt
 Both the server and clients are authenticated with certificates. Login and
 role checks still apply on top.
 
-**Step 1 — generate certificates.** Creates a local demo CA (7 days), a
-`localhost` server certificate, and doctor/researcher client certificates
-(24 hours each) in `.tls/mtls/`. It refuses an existing output directory and
-never overwrites keys. To renew, pass a new directory (e.g. `.tls/mtls-next`)
-and update the server paths plus the client's `HOSPITAL_TLS_DIR`.
+Run these PowerShell commands from the worktree root with the venv active
+in each terminal. Use one hospital process for the local SQLite demo.
 
-```bash
-python -m src.hospital.generate_demo_certs
+**Terminal 1 — prepare a fresh demo and start the hospital.**
+
+```powershell
+python -m src.hospital.security.sensor_keys .runtime/sensor-demo
+python -m src.hospital.security.generate_demo_certs .runtime/sensor-demo/tls
 ```
 
-**Step 2 — start uvicorn with client-cert verification.**
+Run both setup commands once. They refuse existing output directories. To
+resume, reuse the same database, keys and sensor state. The client and server
+certificates last 24 hours. To renew them, generate certificates in a fresh
+TLS directory and use its path in all three terminals.
 
-```bash
-python -m uvicorn src.hospital.main:app \
-    --host 127.0.0.1 --port 8000 \
-    --ssl-keyfile .tls/mtls/hospital.key \
-    --ssl-certfile .tls/mtls/hospital.crt \
-    --ssl-ca-certs .tls/mtls/ca.crt \
-    --ssl-cert-reqs 2
+```powershell
+$env:DB_PATH = ".runtime/sensor-demo/hospital.db"
+$env:HOSPITAL_SENSOR_KEYS = ".runtime/sensor-demo/sensor-keys.json"
+$env:ENV = "production"    # Disable dev routes for this run.
+$env:REDIS_URL = "memory://"
+$tls = ".runtime/sensor-demo/tls"
+python -m uvicorn src.hospital.main:app --host 127.0.0.1 --port 8000 --ssl-keyfile "$tls/hospital.key" --ssl-certfile "$tls/hospital.crt" --ssl-ca-certs "$tls/ca.crt" --ssl-cert-reqs 2
 ```
 
-The API is at `https://localhost:8000`.
+**Terminal 2 — start the relay.** It forwards encrypted sensor messages to
+`https://localhost:8000/ingest` using its smartphone client certificate.
 
-**Step 3 — run a client** (second terminal, venv activated):
+```powershell
+$env:HOSPITAL_TLS_DIR = ".runtime/sensor-demo/tls"
+python -m uvicorn src.smartphone.main:app --host 127.0.0.1 --port 8001
+```
 
-```bash
+**Terminal 3 — send a reading and read it as the assigned doctor.**
+
+```powershell
+python -m src.sensor.main --state .runtime/sensor-demo/sensor/sensor-abc-123.sqlite3
+$env:HOSPITAL_TLS_DIR = ".runtime/sensor-demo/tls"
+$env:NO_PROXY = "localhost,127.0.0.1"
 python -m src.doctor.main
 ```
+
+The sensor prints `status=stored` after verifying the hospital's receipt.
+Press Enter at both doctor prompts to see the reading under `patient_john`.
 
 The doctor client presents its client certificate, verifies the server's CA
 and hostname, then logs in with username/password. The JWT and existing
@@ -144,11 +159,8 @@ the client present certificates.
 
 | Requirement | Channel | Mechanism |
 | --- | --- | --- |
-| SR-A6 | Phone ↔ server | TLS 1.3, server authenticated. No client cert — the phone is patient-owned and untrusted. |
+| SR-A6 | Phone ↔ server | TLS 1.3 with a relay client certificate. The sensor encrypts the reading for the hospital. |
 | SR-A7 | Portals ↔ server | mTLS. Both sides are trusted internal components. |
-
-The distinction matters: a doctor's laptop is trusted enough to hold a client
-certificate; a smartphone is not.
 
 **Out of scope :**
 - CA management (automated renewal, revocation, OCSP/CRL)
@@ -164,7 +176,7 @@ certificate; a smartphone is not.
 # Run all tests
 pytest tests/ -v
 ```
-The existing file `tests/hospital/test_tls.py` uses real TLS connections.
+The existing file `tests/hospital/security/test_tls.py` uses real TLS connections.
 The tests verify trusted connections, rejection of missing or untrusted client
 certificates, rejection of untrusted servers and incorrect hostnames, and
 existing access permissions. Tests use a temporary database.
@@ -405,17 +417,12 @@ pytest tests/hospital/routes/test_patient.py -v
 ```
 
 
-### 5. TODO: Data Ingestion (Sensor Simulation)
-The smartphone relays opaque ciphertext. The hospital decrypts it using a shared AES-GCM key (SR-A1, SR-A2, SR-A3).
-
-Run the simulation (sends data to the running server):
-
+### 5. Data Ingestion (Sensor Simulation)
+Use the [three-terminal demo](#start-the-server-with-mtls) to send a reading.
 
 TODO :
 - External audit checkpoints and write-once storage (SR-D2)
 - Rate limiting across multiple server processes (SR-E1)
-- Data Ingestion Endpoint (SR-A1, SR-A2, SR-A3)
-- Smartphone transport (SR-A6): separate smartphone branch
 
 - Broader account and network rate limiting (SR-E1); the relay already has body,
   response, deadline and concurrency limits.
