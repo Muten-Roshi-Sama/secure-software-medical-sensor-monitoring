@@ -569,32 +569,6 @@ Changelog :
 
 
 ---
-This section details the skeleton for the remaining PoC features.
-
-The Data Flow :
-1. Sensor generates raw medical data.
-2. Sensor encrypts the data using AES-GCM (SR-A1). It uses a shared secret key provisioned during enrollment (SR-A3).
-3. Sensor sends the ciphertext to the Smartphone (simulating BLE).
-4. Smartphone acts as an untrusted relay. It cannot read the data. It forwards the ciphertext to the Hospital Server via HTTPS (SR-A6).
-5. Hospital (/api/ingest) receives the data, decrypts it using the shared AES-GCM key, verifies the sensor ID, and stores it.
-
-
-### Implementation Plan
-- `src/smartphone/main.py`: A lightweight FastAPI server or Python script that listens for POST requests (BLE simulation) and immediately forwards the payload to https://localhost:8000/api/ingest.
-- `src/sensor/simulate_ingest.py`: A script that generates fake heart rate data, encrypts it, and sends it to the smartphone.
-- `src/hospital/routes/ingest.py`: The /api/ingest endpoint. It must implement rate limiting (e.g., 20/min per sensor) to prevent a compromised device from flooding the DB.
-
-### Pytest: 
-- `test_ingest.py` to verify that encrypted payloads are successfully decrypted and stored.
-
-Pending Tasks (SR-A1, A2, A3, A6)
-□ Implement AES-GCM encryption in simulate_ingest.py.
-□ Build the /api/ingest route to handle decryption and database insertion.
-□ Apply SlowAPI rate limiting to /api/ingest keyed by sensor_uuid.
-□ Write tests to verify replay protection (using a strictly increasing counter).
-
-
-
 
 
 
@@ -609,26 +583,6 @@ Pending Tasks (SR-A1, A2, A3, A6)
 ---
 
 ## TODO (Remaining Work)
-- SR-A1, A2, A3 : Sensor ingestion endpoint (`/ingest`) + AES-GCM decryption
-- SR-A6 :
-- 
-
-| Priority | Feature | Spec Ref | Status |
-|----------|---------|----------|--------|
-| **P0** |  | SR-A1, A2, A3 | 🔄 Next |
-| **P0** | Smartphone BLE relay simulation (untrusted transport) | | 📋 Planned |
-| **P1** | External audit checkpoints (sign chain head → WORM) | SR-D2 | 📋 Planned |
-| **P1** | Distributed rate limiting (Redis sliding window) | SR-E1 | 📋 Planned |
-| **P2** | Attacker demo scripts (`/attacker/main.py`) | — | 📋 Planned |
-| **P2** | Doctor/Researcher/Patient demo UIs | — | 📋 Planned |
-| **P2** | Dockerfile + docker-compose.yml | — | 📋 Planned |
-| **P3** | FIDO2/WebAuthn MFA | SR-C1 | ⏸️ Out of scope |
-| **P3** | HSM/KMS key storage | SR-B1 | ⏸️ Out of scope |
-
----
-
-
-
 The smartphone relays opaque ciphertext. The hospital decrypts it using a shared AES-GCM key (SR-A1, SR-A2, SR-A3).
 
 Run the simulation (sends data to the running server):
