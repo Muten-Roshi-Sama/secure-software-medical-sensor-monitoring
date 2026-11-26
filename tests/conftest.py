@@ -1,3 +1,4 @@
+# tests/conftest.py
 from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
