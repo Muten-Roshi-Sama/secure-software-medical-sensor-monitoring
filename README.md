@@ -418,13 +418,15 @@ path using temporary data; they do not migrate the working database.
 ## 6. Dev routes (disabled in prod)
 Manage the database using `/data/seed.json` (disabled in production via ENV) :
 ```bash
-curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X POST https://localhost:8000/api/dev/seed
-curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X DELETE https://localhost:8000/api/dev/delete
+
+# TODO : fix internal server error when running /reset
+
+
+# RESET the database
 curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X POST https://localhost:8000/api/dev/reset
 
 # Pytest uses only the separate test database
-# Pytest - test those dev routes
-pytest tests/hospital/test_database.py -v
+pytest tests/hospital/database/test_database.py -v
 ```
 
 
