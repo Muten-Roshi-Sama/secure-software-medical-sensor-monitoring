@@ -1,6 +1,7 @@
 # /hospital/main.py
 import os
 from contextlib import asynccontextmanager
+from html import escape
 # libs
 from fastapi import FastAPI, Depends, HTTPException, APIRouter
 from fastapi.responses import HTMLResponse
@@ -79,7 +80,12 @@ def dev_audit_verify():
 
 
 # ---------------- CONSULT LOGS -------------
-@dev_router.get("/audit", response_class=HTMLResponse)
+def verify_audit_view_enabled():
+    if os.getenv("DEMO_AUDIT_VIEW") != "1":
+        verify_dev_mode()
+
+
+@app.get("/api/dev/audit", response_class=HTMLResponse, dependencies=[Depends(verify_audit_view_enabled)])
 def dev_audit_view():
     """Renders the audit log as a color-coded HTML table with chain status."""
     ok, message = verify_log_chain()
@@ -100,12 +106,12 @@ def dev_audit_view():
         <tr style="background:{bg}">
             <td>{e.id}</td>
             <td>{e.timestamp}</td>
-            <td>{e.actor_username}</td>
-            <td>{e.action}</td>
-            <td>{e.resource_type or ''}</td>
+            <td>{escape(e.actor_username)}</td>
+            <td>{escape(e.action)}</td>
+            <td>{escape(e.resource_type or '')}</td>
             <td>{e.resource_id if e.resource_id is not None else ''}</td>
-            <td><b>{e.result}</b></td>
-            <td>{e.details or ''}</td>
+            <td><b>{escape(e.result)}</b></td>
+            <td>{escape(e.details or '')}</td>
             <td style="font-family:monospace;font-size:11px">{e.entry_hash[:12]}…</td>
         </tr>
         """

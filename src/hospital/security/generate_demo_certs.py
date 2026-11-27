@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 
-def generate_certificates(directory):
+def generate_certificates(directory, extra_server_names=()):
     directory = Path(directory)
     # Refuse even an existing empty directory: never replace an existing CA/key.
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -43,7 +43,8 @@ def generate_certificates(directory):
             purpose = ExtendedKeyUsageOID.SERVER_AUTH if name == "hospital" else ExtendedKeyUsageOID.CLIENT_AUTH
             builder = builder.add_extension(x509.ExtendedKeyUsage([purpose]), critical=True)
         if name == "hospital":
-            builder = builder.add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+            names = [x509.DNSName(name) for name in ("localhost", *extra_server_names)]
+            builder = builder.add_extension(x509.SubjectAlternativeName(names), critical=False)
         certificate = builder.sign(ca_key, hashes.SHA256())
 
         keyfile = directory / f"{name}.key"
@@ -60,9 +61,10 @@ def generate_certificates(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", nargs="?", default=".tls/mtls", type=Path)
+    parser.add_argument("--server-name", action="append", default=[], help="Additional server DNS name")
     args = parser.parse_args()
     try:
-        generate_certificates(args.directory)
+        generate_certificates(args.directory, args.server_name)
     except FileExistsError:
         parser.exit(1, f"Refusing to overwrite existing directory or keys: {args.directory}\n")
     print(f"Demo CA (7 days) and server/client certificates (24 hours) created in {args.directory}")

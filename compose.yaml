@@ -1,0 +1,168 @@
+name: team9-rpm-demo
+
+x-app: &app
+  image: ${COMPOSE_PROJECT_NAME}:local
+  pull_policy: never
+
+x-database: &database
+  type: bind
+  source: ./.runtime/docker-demo/hospital
+  target: /app/data
+  bind:
+    create_host_path: false
+
+x-hospital-env: &hospital-env
+  DB_PATH: /app/data/hospital.db
+  REDIS_URL: redis://redis:6379/0
+  ENV: production
+
+x-portal-client: &portal-client
+  <<: *app
+  environment:
+    HOSPITAL_PORTAL_URL: https://portal:8000
+    HOSPITAL_TLS_DIR: /run/secrets
+  secrets: [ca.crt, doctor.crt, doctor.key]
+  depends_on:
+    portal: {condition: service_healthy}
+
+services:
+  prepare:
+    <<: *app
+    build: .
+    profiles: [tools]
+    network_mode: none
+    volumes:
+      - ./.runtime:/state
+      - ./data/seed.json:/template.json:ro
+    command: [python, scripts/sensors-keys/generate_sensor_keypair.py, --prepare-demo, /state/docker-demo, --template, /template.json]
+
+  redis:
+    image: redis:7-alpine
+    command: [redis-server, --appendonly, "yes"]
+    networks: [backend]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  portal:
+    <<: *app
+    build: .
+    command: >-
+      python -m uvicorn src.hospital.main:app --host 0.0.0.0 --port 8000
+      --ssl-keyfile /run/secrets/hospital.key --ssl-certfile /run/secrets/hospital.crt
+      --ssl-ca-certs /run/secrets/ca.crt --ssl-cert-reqs 2
+    environment:
+      <<: *hospital-env
+      JWT_SECRET_FILE: /run/secrets/jwt.key
+      DEMO_AUDIT_VIEW: "1"
+    secrets: [ca.crt, hospital.crt, hospital.key, jwt.key]
+    volumes: [*database]
+    networks: [backend, clinical, audit]
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      redis: {condition: service_healthy}
+    healthcheck:
+      # Uvicorn opens the listener after the database has been seeded.
+      test: [CMD, python, -c, "import socket; socket.create_connection(('portal', 8000), 2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  ingest:
+    <<: *app
+    command: >-
+      python -m uvicorn src.hospital.ingest_app:app --host 0.0.0.0 --port 8443
+      --ssl-keyfile /run/secrets/hospital.key --ssl-certfile /run/secrets/hospital.crt
+    environment: *hospital-env
+    secrets: [ca.crt, hospital.crt, hospital.key]
+    volumes: [*database]
+    networks: [backend, edge]
+    ports: ["127.0.0.1:8443:8443"]
+    depends_on:
+      portal: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import requests; requests.get('https://ingest:8443/', verify='/run/secrets/ca.crt', timeout=2).raise_for_status()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  smartphone:
+    <<: *app
+    command: python -m uvicorn src.smartphone.main:app --host 0.0.0.0 --port 8001
+    environment:
+      HOSPITAL_INGEST_URL: https://ingest:8443/api/ingest
+      HOSPITAL_CA_CERT: /run/secrets/ca.crt
+    secrets: [ca.crt]
+    networks: [edge, ble]
+    depends_on:
+      ingest: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import requests; requests.get('http://smartphone:8001/inspect', timeout=2).raise_for_status()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  sensor:
+    <<: *app
+    profiles: [tools]
+    command: python -m src.sensor.simulate_ingest
+    environment:
+      SMARTPHONE_URL: http://smartphone:8001/ble
+      SENSOR_KEYS_FILE: /run/secrets/sensors.json
+    secrets: [sensors.json]
+    networks: [ble]
+    depends_on:
+      smartphone: {condition: service_healthy}
+
+  doctor:
+    <<: *portal-client
+    profiles: [tools]
+    command: python -m src.doctor.main
+    networks: [clinical]
+
+  auditproxy:
+    <<: *portal-client
+    command: python -m uvicorn audit_proxy:app --app-dir scripts/demo-audit --host 0.0.0.0 --port 9001
+    networks: [audit]
+    ports: ["127.0.0.1:9001:9001"]
+    healthcheck:
+      test: [CMD, python, -c, "import requests; requests.get('http://127.0.0.1:9001/', timeout=2).raise_for_status()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  auditdemo:
+    <<: *portal-client
+    profiles: [tools]
+    command: python scripts/demo-audit/demo_audit.py
+    networks: [clinical]
+
+networks:
+  backend:
+  clinical:
+  edge:
+  ble:
+  audit:
+
+volumes:
+  redis-data:
+
+secrets:
+  sensors.json:
+    file: ./.runtime/docker-demo/sensors.json
+  jwt.key:
+    file: ./.runtime/docker-demo/jwt.key
+  ca.crt:
+    file: ${DEMO_TLS_DIR:-./.runtime/docker-demo/tls}/ca.crt
+  hospital.crt:
+    file: ${DEMO_TLS_DIR:-./.runtime/docker-demo/tls}/hospital.crt
+  hospital.key:
+    file: ${DEMO_TLS_DIR:-./.runtime/docker-demo/tls}/hospital.key
+  doctor.crt:
+    file: ${DEMO_TLS_DIR:-./.runtime/docker-demo/tls}/doctor.crt
+  doctor.key:
+    file: ${DEMO_TLS_DIR:-./.runtime/docker-demo/tls}/doctor.key

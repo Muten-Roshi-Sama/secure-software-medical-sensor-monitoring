@@ -1,0 +1,12 @@
+**
+!requirements.txt
+!src/*.py
+!src/doctor/*.py
+!src/hospital/*.py
+!src/hospital/database/*.py
+!src/hospital/routes/*.py
+!src/hospital/security/*.py
+!src/sensor/*.py
+!src/smartphone/*.py
+!scripts/sensors-keys/generate_sensor_keypair.py
+!scripts/demo-audit/*.py

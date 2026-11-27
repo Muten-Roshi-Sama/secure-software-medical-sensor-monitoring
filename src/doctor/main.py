@@ -4,7 +4,7 @@ from pathlib import Path
 
 import requests
 
-BASE_URL = "https://localhost:8000"
+BASE_URL = os.getenv("HOSPITAL_PORTAL_URL", "https://localhost:8000")
 TLS_DIR = Path(os.getenv("HOSPITAL_TLS_DIR", ".tls/mtls"))
 CA_CERT = str(TLS_DIR / "ca.crt")
 CLIENT_CERT = (str(TLS_DIR / "doctor.crt"), str(TLS_DIR / "doctor.key"))

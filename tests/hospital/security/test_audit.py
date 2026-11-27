@@ -18,6 +18,19 @@ from src.hospital.database import AuditLog
 from src.hospital.security.audit import verify_log_chain, log_action
 
 
+def test_docker_audit_view_keeps_other_dev_routes_disabled(monkeypatch):
+    monkeypatch.setenv("ENV", "production")
+    monkeypatch.delenv("DEMO_AUDIT_VIEW", raising=False)
+    assert client.get("/api/dev/audit").status_code == 403
+
+    monkeypatch.setenv("DEMO_AUDIT_VIEW", "1")
+    assert client.get("/api/dev/audit").status_code == 200
+    assert client.get("/api/dev/audit/verify").status_code == 403
+    assert client.post("/api/dev/seed").status_code == 403
+    assert client.post("/api/dev/reset").status_code == 403
+    assert client.delete("/api/dev/delete").status_code == 403
+
+
 def test_login_writes_audit_entry():
     client.post("/api/auth/login", json=DOCTOR_SMITH)
     with Session(engine) as session:

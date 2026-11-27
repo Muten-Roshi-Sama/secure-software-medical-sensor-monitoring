@@ -1,5 +1,6 @@
 # src/config.py
 import os
+from pathlib import Path
 
 # --- DATABASE ---
 #   Dev  : use a local SQLite file. 
@@ -11,6 +12,10 @@ SEED_FILE_PATH = os.path.join(os.path.dirname(__file__), "../../data/seed.json")
 # --- JWT / AUTHENTICATION ---
 #   Prod : store inside a .env (we store it here so the app runs easily as a PoC).
 JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "super_secret_poc_key_do_not_use_in_prod")
+if os.getenv("JWT_SECRET_FILE"):
+    JWT_SECRET_KEY = Path(os.environ["JWT_SECRET_FILE"]).read_text().strip()
+    if not JWT_SECRET_KEY:
+        raise ValueError("The JWT secret file is empty.")
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 15))
 REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", 7))

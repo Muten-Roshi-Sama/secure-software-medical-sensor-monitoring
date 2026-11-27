@@ -6,7 +6,7 @@ support via painful PKCS#12 imports. This proxy does the mTLS handshake
 using the doctor cert, then serves the resulting HTML over plain HTTP.
 
 Run in a second terminal:
-    python scripts/audit_proxy.py
+    python scripts/demo-audit/audit_proxy.py
 
 Then open in any browser:
     http://localhost:9001
@@ -22,9 +22,10 @@ from fastapi.responses import HTMLResponse, Response
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 ROOT = Path(__file__).resolve().parents[2]   # 2 levels up from scripts/demo-audit/
-CA = str(ROOT / ".tls/mtls/ca.crt")
-CERT = (str(ROOT / ".tls/mtls/doctor.crt"), str(ROOT / ".tls/mtls/doctor.key"))
-TARGET = "https://localhost:8000"
+TLS_DIR = Path(os.getenv("HOSPITAL_TLS_DIR", ROOT / ".tls/mtls"))
+CA = str(TLS_DIR / "ca.crt")
+CERT = (str(TLS_DIR / "doctor.crt"), str(TLS_DIR / "doctor.key"))
+TARGET = os.getenv("HOSPITAL_PORTAL_URL", "https://localhost:8000")
 
 app = FastAPI()
 
@@ -33,12 +34,12 @@ def index():
     # Redirect to the audit page for convenience
     return '<meta http-equiv="refresh" content="0; url=/api/dev/audit">'
 
-@app.get("/{path:path}")
-def proxy(path: str):
-    """Forward any GET to the mTLS server with the doctor cert."""
+@app.get("/api/dev/audit")
+def proxy():
+    """Fetch the audit viewer with the doctor certificate."""
     try:
         r = requests.get(
-            f"{TARGET}/{path}",
+            f"{TARGET}/api/dev/audit",
             verify=CA,
             cert=CERT,
             timeout=10,

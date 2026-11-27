@@ -8,8 +8,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 # Load sensor keys from the simulated secure hardware
-SENSORS_FILE = os.path.join(os.path.dirname(__file__), "../../data/sensors.json")
-SMARTPHONE_URL = "http://localhost:8001/ble"
+SENSORS_FILE = os.getenv("SENSOR_KEYS_FILE", os.path.join(os.path.dirname(__file__), "../../data/sensors.json"))
+SMARTPHONE_URL = os.getenv("SMARTPHONE_URL", "http://localhost:8001/ble")
 
 def load_sensor_keys(sensor_uuid: str):
     with open(SENSORS_FILE, "r") as f:
@@ -58,10 +58,11 @@ def send_reading():
     print(f"[Sensor] Sending encrypted reading to smartphone (BLE)...")
     
     try:
-        response = requests.post(SMARTPHONE_URL, json=payload)
+        response = requests.post(SMARTPHONE_URL, json=payload, timeout=15)
+        response.raise_for_status()
         print(f"[Sensor] Smartphone responded: {response.status_code} {response.text}")
-    except Exception as e:
-        print(f"[Sensor] Failed to reach smartphone: {e}")
+    except requests.RequestException as e:
+        raise SystemExit(f"[Sensor] Delivery failed: {e}") from e
 
 if __name__ == "__main__":
     send_reading()

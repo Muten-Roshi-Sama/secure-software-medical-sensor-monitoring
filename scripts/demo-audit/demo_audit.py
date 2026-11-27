@@ -1,4 +1,5 @@
 # scripts/demo-audit/demo_audit.py
+import os
 import sys
 import time
 from pathlib import Path
@@ -9,9 +10,10 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 # 2 levels up: scripts/demo-audit/ -> scripts/ -> project root
 ROOT = Path(__file__).resolve().parents[2]
-CA = str(ROOT / ".tls/mtls/ca.crt")
-CERT = (str(ROOT / ".tls/mtls/doctor.crt"), str(ROOT / ".tls/mtls/doctor.key"))
-BASE = "https://localhost:8000"
+TLS_DIR = Path(os.getenv("HOSPITAL_TLS_DIR", ROOT / ".tls/mtls"))
+CA = str(TLS_DIR / "ca.crt")
+CERT = (str(TLS_DIR / "doctor.crt"), str(TLS_DIR / "doctor.key"))
+BASE = os.getenv("HOSPITAL_PORTAL_URL", "https://localhost:8000")
 
 
 def step(n, title):
@@ -66,7 +68,8 @@ def main():
 
     # 4 - tampered token
     step(4, "Tampered token")
-    tampered = token[:-1] + ("A" if token[-1] != "A" else "B")
+    # A and Q differ in a significant bit even in the final base64url character.
+    tampered = token[:-1] + ("A" if token[-1] != "A" else "Q")
     r = requests.get(f"{BASE}/api/doctor/patients",
                      headers={"Authorization": f"Bearer {tampered}"},
                      verify=CA, cert=CERT)
@@ -92,7 +95,7 @@ def main():
     print()
     print("=" * 60)
     print("  Done. Open http://localhost:9001/api/dev/audit")
-    print("  (requires scripts/audit_proxy.py running)")
+    print("  (requires scripts/demo-audit/audit_proxy.py running)")
     print("=" * 60)
 
 
