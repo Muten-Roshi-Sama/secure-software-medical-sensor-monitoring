@@ -196,3 +196,27 @@ python scripts/demo-audit/demo_audit.py
 python scripts/demo-audit/demo_attacks.py
 
 ```
+
+
+
+### To go further 
+
+
+Hardware attack on the doctor's laptop
+
+
+Phishing doctors
+
+
+
+
+
+
+
+
+
+
+
+
+
+

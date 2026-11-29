@@ -468,6 +468,7 @@ pytest:
 - `test_patient_sees_own_measurements`: Positive scenario; a patient successfully fetches their own data using the /me endpoint (Validates SR-C3).
 - `test_patient_cannot_access_doctor_routes`: Negative scenario; a patient tries to hit the doctor's endpoint and is blocked with a 403 Forbidden (Validates SR-C3 / RBAC).
 - `test_patient_route_ignores_manual_ids`: Proves the server ignores malicious URL parameters and strictly uses the identity from the verified token (Validates SR-C3).
+- `test_patient_routes_not_mounted_on_portal`: proves patient route is on the TLS server, not the mTLS.
 
 ```bash
 pytest tests/hospital/routes/test_patient.py -v

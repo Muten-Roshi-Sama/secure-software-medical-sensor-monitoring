@@ -75,6 +75,18 @@ def main():
                      verify=CA, cert=CERT)
     print(f"  status: {r.status_code}  (expect 403)")
 
+    # 4b. Patient tries to reach the portal from the edge API's TLS session
+    step("4b", "Patient token from edge API → portal doctor route")
+    edge_login = requests.post(f"{INGEST}/api/auth/login",
+                            json={"username": "patient_john", "password": "password123"},
+                            verify=CA)      # no cert
+    edge_token = edge_login.json()["access_token"]
+    r = requests.get(f"{PORTAL}/api/doctor/patients",
+                    headers={"Authorization": f"Bearer {edge_token}"},
+                    verify=CA, cert=CERT)     # still needs doctor cert to reach portal
+    print(f"  status: {r.status_code}  (expect 403 — RoleChecker)")
+
+
     # 5. wrong doctor -> wrong patient
     step(5, "Dr. House reads patient_jane (not assigned)")
     house = {"Authorization": f"Bearer {get_token('dr_house', 'password123')}"}

@@ -22,6 +22,12 @@ def login(user, pw):
     return requests.post(f"{PORTAL}/api/auth/login", json={"username": user, "password": pw}, verify=CA, cert=CERT)
 
 
+def login_edge(user, pw):
+    return requests.post(f"{INGEST}/api/auth/login",
+                        json={"username": user, "password": pw},
+                        verify=CA)                # patient login on TLS, no cert
+
+
 def main():
     # sanity
     try:
@@ -63,13 +69,13 @@ def main():
     print(f"    read patient_john measurements: {r.status_code} ({len(r.json()['measurements'])} records)")
     time.sleep(0.3)
 
-    # 3. patient reads own data
-    step(3, "Patient reads own data via /me")
-    r = login("patient_john", "password123")
+    # step 3 — patient reads own data via the phone path (no client cert)
+    step(3, "Patient reads own data via /me (phone path, no client cert)")
+    r = login_edge("patient_john", "password123")
     pt = {"Authorization": f"Bearer {r.json()['access_token']}"}
-    r = requests.get(f"{PORTAL}/api/patient/me/measurements", headers=pt, verify=CA, cert=CERT)
+    r = requests.get(f"{INGEST}/api/patient/me/measurements",
+                    headers=pt, verify=CA)            # ← no cert
     print(f"    status: {r.status_code} ({len(r.json()['measurements'])} records)")
-    time.sleep(0.3)
 
     # 4. researcher reads anonymized data
     step(4, "Researcher reads anonymized dataset")

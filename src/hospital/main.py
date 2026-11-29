@@ -11,7 +11,7 @@ from .database import (
     AuditLog,
 )
 # routes
-from .routes import auth, doctor, patient, researcher
+from .routes import auth, doctor, researcher
 # security
 from .security.audit import verify_log_chain
 from .security.rate_limit import register_rate_limiting
@@ -32,7 +32,7 @@ register_rate_limiting(app)          # register redis rate limiting, the routes 
 
 app.include_router(auth.router)
 app.include_router(doctor.router)
-app.include_router(patient.router)
+# app.include_router(patient.router)     # migrated to TLS server
 app.include_router(researcher.router)
 
 # ================== Dev Router ============================
@@ -147,11 +147,6 @@ def dev_audit_view():
     </body>
     </html>
     """
-
-
-
-
-
 
 
 
