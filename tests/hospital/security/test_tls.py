@@ -6,6 +6,7 @@ import socket
 import ssl
 import threading
 import time
+import urllib3
 from datetime import timedelta
 
 # libs
@@ -227,3 +228,76 @@ def test_certificate_generation_refuses_overwrite(certificates):
         generate_certificates(certificates)
     after = {path.name: hashlib.sha256(path.read_bytes()).digest() for path in certificates.iterdir()}
     assert after == before
+
+
+
+
+
+
+# ─── Patient over TLS (no client cert) ───────────────────────────────
+
+@pytest.fixture(scope="module")
+def tls_ingest_server(certificates, setup_database):
+    """Start the ingest app with TLS-only (no client cert required)."""
+    from src.hospital.ingest_app import app as ingest_app
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(
+            ingest_app,
+            ssl_certfile=str(certificates / "hospital.crt"),
+            ssl_keyfile=str(certificates / "hospital.key"),
+            # NOTE: deliberately no ssl_ca_certs / no ssl_cert_reqs
+            log_level="error", lifespan="on", timeout_graceful_shutdown=2,
+        ))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not server.started and thread.is_alive() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert server.started, "TLS ingest server did not start"
+            yield f"https://localhost:{port}"
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+            assert not thread.is_alive(), "TLS ingest server did not stop"
+
+
+def test_patient_reads_own_data_over_tls(tls_ingest_server, certificates):
+    """A patient reaches the edge API via TLS only (no client certificate).
+
+    The phone is patient-owned and cannot hold a hospital-issued cert.
+    The edge API therefore accepts password + JWT over server-auth TLS.
+    """
+    # Session with CA verification but NO client certificate.
+    with requests.Session() as session:
+        session.trust_env = False
+        session.verify = str(certificates / "ca.crt")
+
+        login = session.post(f"{tls_ingest_server}/api/auth/login",
+                             json=PATIENT_JOHN, timeout=5)
+        assert login.status_code == 200
+        token = login.json()["access_token"]
+
+        r = session.get(f"{tls_ingest_server}/api/patient/me/measurements",
+                        headers={"Authorization": f"Bearer {token}"}, timeout=5)
+        assert r.status_code == 200
+        assert r.json()["patient_id"] is not None
+        assert "measurements" in r.json()
+
+
+def test_patient_cannot_reach_portal_over_tls(tls_ingest_server):
+    """Edge TLS does not expose doctor or researcher routes."""
+    with requests.Session() as session:
+        session.trust_env = False
+        session.verify = False  # self-signed edge server, CA check not under test here
+        urllib3.disable_warnings(urllib3.exceptions.InsecureVerificationWarning) \
+            if hasattr(urllib3.exceptions, "InsecureVerificationWarning") else None
+
+        r = session.get(f"{tls_ingest_server}/api/doctor/patients", timeout=5)
+        assert r.status_code == 404
+
+        r = session.get(f"{tls_ingest_server}/api/researcher/anonymized-data", timeout=5)
+        assert r.status_code == 404

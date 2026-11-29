@@ -1,0 +1,47 @@
+flowchart TB
+    subgraph SENSOR["🔒 Sensor (provisioned keys)"]
+        S["Sensor<br/>AES-GCM encrypt<br/>Ed25519 sign<br/>monotonic counter"]
+    end
+
+    subgraph UNTRUSTED["⚠️ Untrusted network"]
+        P["Smartphone<br/>Untrusted relay<br/>No keys, no decrypt"]
+    end
+
+    subgraph HOSPITAL_EDGE["🏥 Hospital Edge<br/>Port 8443 · TLS-only"]
+        I["Ingest API<br/>Decrypt · Verify · Replay check"]
+    end
+
+    subgraph HOSPITAL_CORE["🏥 Hospital Core<br/>Port 8000 · mTLS required"]
+        A["Auth API<br/>JWT issue"]
+        H["Doctor / Patient / Researcher API<br/>RBAC · Object-level auth"]
+        L["Audit log<br/>SHA-256 hash chain"]
+    end
+
+    DB[("SQLite<br/>users · sensors<br/>measurements · audit_log")]
+
+    subgraph TRUSTED["💻 Trusted clients<br/>(client certificates)"]
+        D["Doctor laptop"]
+        R["Researcher laptop"]
+        PT["Patient phone app"]
+    end
+
+    S -->|"BLE (simulated HTTP)<br/>ciphertext only"| P
+    P -->|"HTTPS/TLS<br/>ciphertext only"| I
+    I --> DB
+    I --> L
+
+    D -->|"mTLS + JWT"| A
+    D -->|"mTLS + JWT"| H
+    R -->|"mTLS + JWT"| H
+    PT -->|"mTLS + JWT"| H
+
+    A --> DB
+    H --> DB
+    H --> L
+
+    classDef trusted fill:#d4edda,stroke:#28a745
+    classDef untrusted fill:#f8d7da,stroke:#dc3545
+    classDef hospital fill:#cce5ff,stroke:#0066cc
+    class S,D,R,PT trusted
+    class P untrusted
+    class I,A,H,L hospital

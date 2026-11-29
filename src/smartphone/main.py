@@ -5,6 +5,11 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 import requests
 import uvicorn
+import urllib3
+import os
+
+# Suppress self-signed cert warnings for the PoC (since we use our own CA)
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 app = FastAPI(title="Smartphone Relay (Untrusted)")
 

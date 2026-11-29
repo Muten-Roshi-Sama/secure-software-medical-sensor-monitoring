@@ -10,7 +10,7 @@ from cryptography.exceptions import InvalidSignature
 import json
 
 from ..database import engine
-from ..database.models import Sensor, Measurement, AuditLog
+from ..database.models import Sensor, Measurement, AuditLog, AnonymMeasurement
 from ..security.audit import log_action
 from ..security.rate_limit import limiter
 from ..config import RATE_LIMIT_INGEST_PER_IP, RATE_LIMIT_INGEST_PER_SENSOR

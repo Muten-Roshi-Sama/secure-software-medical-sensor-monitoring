@@ -418,13 +418,15 @@ path using temporary data; they do not migrate the working database.
 ## 6. Dev routes (disabled in prod)
 Manage the database using `/data/seed.json` (disabled in production via ENV) :
 ```bash
-curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X POST https://localhost:8000/api/dev/seed
-curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X DELETE https://localhost:8000/api/dev/delete
+
+# TODO : fix internal server error when running /reset
+
+
+# RESET the database
 curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X POST https://localhost:8000/api/dev/reset
 
 # Pytest uses only the separate test database
-# Pytest - test those dev routes
-pytest tests/hospital/test_database.py -v
+pytest tests/hospital/database/test_database.py -v
 ```
 
 
@@ -461,11 +463,15 @@ pytest tests/hospital/routes/test_researcher.py -v
 ### ACL - Patient API
 Patient API is minimal by design. It only allows patients to view their own medical measurements. 
 -> aka smartphone can consult its own metrics.
+-> uses the TLS-only server, smartphone is untrusted and cannot safely hold the certificate to use the mTLS server.
 
 pytest:
-- `test_patient_sees_own_measurements`: Positive scenario; a patient successfully fetches their own data using the /me endpoint (Validates SR-C3).
-- `test_patient_cannot_access_doctor_routes`: Negative scenario; a patient tries to hit the doctor's endpoint and is blocked with a 403 Forbidden (Validates SR-C3 / RBAC).
-- `test_patient_route_ignores_manual_ids`: Proves the server ignores malicious URL parameters and strictly uses the identity from the verified token (Validates SR-C3).
+- `test_patient_sees_own_measurements`: Positive scenario; patient fetches own data over the edge API (Validates SR-C3).
+- `test_patient_cannot_access_doctor_routes`: Negative scenario; patient JWT is rejected on the portal's doctor route (Validates SR-C3 / RBAC).
+- `test_patient_route_ignores_manual_ids`: Proves the `/me` route ignores URL parameters (Validates SR-C3).
+- `test_patient_routes_not_mounted_on_portal`: Proves the patient route doesn't exist on port 8000 at all (Validates the trust-boundary split).
+- `test_patient_reads_own_data_over_tls` (in `test_tls.py`): Real TLS handshake, no client cert, patient logs in and reads own data (Validates SR-A6).
+- `test_patient_cannot_reach_portal_over_tls` (in `test_tls.py`): Edge API returns 404 for doctor/researcher routes (Validates the trust-boundary split at the transport layer).
 
 ```bash
 pytest tests/hospital/routes/test_patient.py -v
@@ -569,32 +575,6 @@ Changelog :
 
 
 ---
-This section details the skeleton for the remaining PoC features.
-
-The Data Flow :
-1. Sensor generates raw medical data.
-2. Sensor encrypts the data using AES-GCM (SR-A1). It uses a shared secret key provisioned during enrollment (SR-A3).
-3. Sensor sends the ciphertext to the Smartphone (simulating BLE).
-4. Smartphone acts as an untrusted relay. It cannot read the data. It forwards the ciphertext to the Hospital Server via HTTPS (SR-A6).
-5. Hospital (/api/ingest) receives the data, decrypts it using the shared AES-GCM key, verifies the sensor ID, and stores it.
-
-
-### Implementation Plan
-- `src/smartphone/main.py`: A lightweight FastAPI server or Python script that listens for POST requests (BLE simulation) and immediately forwards the payload to https://localhost:8000/api/ingest.
-- `src/sensor/simulate_ingest.py`: A script that generates fake heart rate data, encrypts it, and sends it to the smartphone.
-- `src/hospital/routes/ingest.py`: The /api/ingest endpoint. It must implement rate limiting (e.g., 20/min per sensor) to prevent a compromised device from flooding the DB.
-
-### Pytest: 
-- `test_ingest.py` to verify that encrypted payloads are successfully decrypted and stored.
-
-Pending Tasks (SR-A1, A2, A3, A6)
-□ Implement AES-GCM encryption in simulate_ingest.py.
-□ Build the /api/ingest route to handle decryption and database insertion.
-□ Apply SlowAPI rate limiting to /api/ingest keyed by sensor_uuid.
-□ Write tests to verify replay protection (using a strictly increasing counter).
-
-
-
 
 
 
@@ -609,26 +589,6 @@ Pending Tasks (SR-A1, A2, A3, A6)
 ---
 
 ## TODO (Remaining Work)
-- SR-A1, A2, A3 : Sensor ingestion endpoint (`/ingest`) + AES-GCM decryption
-- SR-A6 :
-- 
-
-| Priority | Feature | Spec Ref | Status |
-|----------|---------|----------|--------|
-| **P0** |  | SR-A1, A2, A3 | 🔄 Next |
-| **P0** | Smartphone BLE relay simulation (untrusted transport) | | 📋 Planned |
-| **P1** | External audit checkpoints (sign chain head → WORM) | SR-D2 | 📋 Planned |
-| **P1** | Distributed rate limiting (Redis sliding window) | SR-E1 | 📋 Planned |
-| **P2** | Attacker demo scripts (`/attacker/main.py`) | — | 📋 Planned |
-| **P2** | Doctor/Researcher/Patient demo UIs | — | 📋 Planned |
-| **P2** | Dockerfile + docker-compose.yml | — | 📋 Planned |
-| **P3** | FIDO2/WebAuthn MFA | SR-C1 | ⏸️ Out of scope |
-| **P3** | HSM/KMS key storage | SR-B1 | ⏸️ Out of scope |
-
----
-
-
-
 The smartphone relays opaque ciphertext. The hospital decrypts it using a shared AES-GCM key (SR-A1, SR-A2, SR-A3).
 
 Run the simulation (sends data to the running server):

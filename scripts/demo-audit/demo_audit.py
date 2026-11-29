@@ -1,14 +1,10 @@
-# scripts/demo-audit/demo_audit.py
-import os
-import sys
-import time
+"""Happy-path demo. Produces clean audit rows for the whole pipeline."""
+import sys, time
 from pathlib import Path
-import requests
-import urllib3
+import requests, urllib3
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-# 2 levels up: scripts/demo-audit/ -> scripts/ -> project root
 ROOT = Path(__file__).resolve().parents[2]
 TLS_DIR = Path(os.getenv("HOSPITAL_TLS_DIR", ROOT / ".tls/mtls"))
 CA = str(TLS_DIR / "ca.crt")
@@ -17,54 +13,73 @@ BASE = os.getenv("HOSPITAL_PORTAL_URL", "https://localhost:8000")
 
 
 def step(n, title):
-    print()
-    print("=" * 60)
-    print(f"  {n}. {title}")
-    print("=" * 60)
+    print(f"\n{'='*60}\n  {n}. {title}\n{'='*60}")
+
+def login(user, pw):
+    return requests.post(f"{PORTAL}/api/auth/login", json={"username": user, "password": pw}, verify=CA, cert=CERT)
 
 
-def login(username, password):
-    return requests.post(
-        f"{BASE}/api/auth/login",
-        json={"username": username, "password": password},
-        verify=CA, cert=CERT,
-    )
+def login_edge(user, pw):
+    return requests.post(f"{INGEST}/api/auth/login",
+                        json={"username": user, "password": pw},
+                        verify=CA)                # patient login on TLS, no cert
 
 
 def main():
-    print(f"[*] Checking server at {BASE}...")
+    # sanity
     try:
-        requests.get(f"{BASE}/", verify=CA, cert=CERT, timeout=3)
+        requests.get(f"{PORTAL}/", verify=CA, cert=CERT, timeout=2)
+        requests.get(f"{INGEST}/", verify=CA, timeout=2)
+        requests.get(f"{PHONE}/docs", timeout=2)
     except Exception as e:
-        print(f"[!] Server unreachable: {e}")
-        print("[!] Start the portal with the mTLS uvicorn command.")
+        print(f"[!] One or more servers are not running: {e}")
+        print("[!] You need: portal :8000, ingest :8443, phone :8001")
         sys.exit(1)
 
-    # 1 - success
-    step(1, "Successful login (dr_smith)")
+    # reset the DB
+    print("[*] Resetting database...")
+    requests.post(f"{PORTAL}/api/dev/reset", verify=CA, cert=CERT)
+    time.sleep(0.3)
+
+    # 1. sensor -> phone -> hospital
+    step(1, "Sensor sends a reading (end-to-end pipeline)")
+    counter = int(time.time())
+    payload = generate_payload("sensor-abc-123", reading="HR:78", counter=counter)
+    r = requests.post(f"{PHONE}/ble", json=payload, timeout=5)
+    print(f"    phone relay -> {r.status_code}")
+    print(f"    counter = {counter}")
+    time.sleep(0.3)
+
+    # 2. doctor login + read
+    step(2, "Doctor logs in and reads patient_john")
     r = login("dr_smith", "password123")
-    print(f"    status={r.status_code}  (expect 200)")
+    print(f"    login: {r.status_code}")
     token = r.json()["access_token"]
-    dr_headers = {"Authorization": f"Bearer {token}"}
+    dr = {"Authorization": f"Bearer {token}"}
+
+    r = requests.get(f"{PORTAL}/api/doctor/patients", headers=dr, verify=CA, cert=CERT)
+    patients = r.json()["patients"]
+    john_id = next(p["id"] for p in patients if p["username"] == "patient_john")
+    print(f"    doctor sees {len(patients)} patients")
+
+    r = requests.get(f"{PORTAL}/api/doctor/patient/{john_id}/measurements", headers=dr, verify=CA, cert=CERT)
+    print(f"    read patient_john measurements: {r.status_code} ({len(r.json()['measurements'])} records)")
     time.sleep(0.3)
 
-    # 2 - role denial
-    step(2, "RBAC denial: dr_smith hits researcher endpoint")
-    r = requests.get(f"{BASE}/api/researcher/anonymized-data",
-                     headers=dr_headers, verify=CA, cert=CERT)
-    print(f"    status={r.status_code}  (expect 403)")
-    time.sleep(0.3)
+    # step 3 — patient reads own data via the phone path (no client cert)
+    step(3, "Patient reads own data via /me (phone path, no client cert)")
+    r = login_edge("patient_john", "password123")
+    pt = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    r = requests.get(f"{INGEST}/api/patient/me/measurements",
+                    headers=pt, verify=CA)            # ← no cert
+    print(f"    status: {r.status_code} ({len(r.json()['measurements'])} records)")
 
-    # 3 - object-level denial
-    step(3, "Object-level denial: dr_house tries to read patient_jane")
-    house_token = login("dr_house", "password123").json()["access_token"]
-    house_headers = {"Authorization": f"Bearer {house_token}"}
-    res = requests.get(f"{BASE}/api/doctor/patients", headers=dr_headers, verify=CA, cert=CERT)
-    jane_id = next(p["id"] for p in res.json()["patients"] if p["username"] == "patient_jane")
-    r = requests.get(f"{BASE}/api/doctor/patient/{jane_id}/measurements",
-                     headers=house_headers, verify=CA, cert=CERT)
-    print(f"    status={r.status_code}  (expect 403)")
-    time.sleep(0.3)
+    # 4. researcher reads anonymized data
+    step(4, "Researcher reads anonymized dataset")
+    r = login("researcher_alice", "password123")
+    rs = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    r = requests.get(f"{PORTAL}/api/researcher/anonymized-data", headers=rs, verify=CA, cert=CERT)
+    print(f"    status: {r.status_code} ({r.json()['total_records']} records)")
 
     # 4 - tampered token
     step(4, "Tampered token")
