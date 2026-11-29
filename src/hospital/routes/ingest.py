@@ -88,12 +88,18 @@ def ingest_measurement(request: Request, response: Response, payload: IngestPayl
                 raise HTTPException(status_code=409, detail="Message too old")
 
             # 5. Save to database
-            new_meas = Measurement(
+            session.add(Measurement(
                 sensor_id=sensor.id,
                 value=inner_data["reading"],
-                counter=incoming_counter
-            )
-            session.add(new_meas)
+                counter=incoming_counter,
+            ))
+
+            # Also write to the anonymized view (SR-C5).
+            # No sensor_id, no patient_id — researcher cannot correlate back to a person.
+            session.add(AnonymMeasurement(
+                sensor_type=sensor.sensor_type,
+                value=inner_data["reading"],
+            ))
             
             # 6. Audit Logging
             log_action(session, actor=None, actor_username=f"sensor:{payload.sensor_uuid}",

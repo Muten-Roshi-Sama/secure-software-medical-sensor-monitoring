@@ -1,14 +1,19 @@
 """Runs the main attacks. Each one produces a RED audit row."""
+import os
 import sys, time, base64, json
 from pathlib import Path
 import requests, urllib3
 
+
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 ROOT = Path(__file__).resolve().parents[2]
-CA = str(ROOT / ".tls/mtls/ca.crt")
-CERT = (str(ROOT / ".tls/mtls/doctor.crt"), str(ROOT / ".tls/mtls/doctor.key"))
-PORTAL, INGEST = "https://localhost:8000", "https://localhost:8443"
+
+TLS_DIR = Path(os.getenv("HOSPITAL_TLS_DIR", str(ROOT / ".tls/mtls")))
+CA = str(TLS_DIR / "ca.crt")
+CERT = (str(TLS_DIR / "doctor.crt"), str(TLS_DIR / "doctor.key"))
+PORTAL = os.getenv("HOSPITAL_PORTAL_URL", "https://localhost:8000")
+INGEST = os.getenv("HOSPITAL_INGEST_URL", "https://localhost:8443")
 
 sys.path.insert(0, str(ROOT))
 from src.sensor.simulate_ingest import generate_payload
@@ -123,13 +128,19 @@ def main():
 
     # 9. brute force (LAST — burns the IP rate limit for 60s)
     step(9, "Brute force: 6 wrong passwords on a fresh account")
-    print("  [i] This attack exhausts the 10/min IP limit. Run it last.")
+    print("  [i] This attack exhausts the 10/min IP login budget.")
     victim = f"victim_{int(time.time())}"
     for i in range(6):
         r = login(victim, "wrong")
-        print(f"  attempt {i+1}: {r.status_code}")
-        if r.status_code == 429:
-            print("  [✓] Account throttled.")
+        status = r.status_code
+        print(f"  attempt {i+1}: {status}")
+        if status == 429:
+            detail = r.json().get("detail", "").lower()
+            if "failed attempts" in detail or "too many failed" in detail:
+                print("  [✓] Blocked by ACCOUNT throttle (5 failures / 15 min).")
+            else:
+                print("  [✓] Blocked by IP rate limit (10 logins / min).")
+                print("      (Earlier attacks consumed part of the IP budget.)")
             break
         time.sleep(0.1)
 
