@@ -30,6 +30,21 @@ from src.hospital.security.generate_demo_certs import generate_certificates
 # internal - tests
 from tests.hospital.conftest import DOCTOR_HOUSE, DOCTOR_SMITH, PATIENT_JOHN, RESEARCHER_ALICE
 
+
+
+@pytest.fixture(scope="module", autouse=True)
+def clean_anonym_measurements(setup_database):
+    """Reset AnonymMeasurement to known state before TLS tests."""
+    from src.hospital.database import AnonymMeasurement, engine
+    from sqlmodel import Session, delete
+    with Session(engine) as session:
+        session.exec(delete(AnonymMeasurement))
+        session.add(AnonymMeasurement(sensor_type="heart_rate", value="85"))
+        session.add(AnonymMeasurement(sensor_type="blood_pressure", value="120/80"))
+        session.commit()
+    yield
+
+
 @pytest.fixture(scope="module")
 def certificates(tmp_path_factory):
     directory = tmp_path_factory.mktemp("hospital-tls") / "trusted"

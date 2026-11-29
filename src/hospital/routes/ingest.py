@@ -92,6 +92,7 @@ def ingest_measurement(request: Request, response: Response, payload: IngestPayl
                 sensor_id=sensor.id,
                 value=inner_data["reading"],
                 counter=incoming_counter,
+                signature=inner_data["signature"],
             ))
 
             # Also write to the anonymized view (SR-C5).

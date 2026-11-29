@@ -65,6 +65,7 @@ class Measurement(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     sensor_id: int = Field(foreign_key="sensors.id")
     value: str
+    signature: str = Field(default="")  # Store Ed25519 signature hex
 
     counter: int = Field(default=0, index=True)  # against replay attacks
 
