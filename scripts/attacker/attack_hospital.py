@@ -6,6 +6,8 @@ Visual positive & negative attack suite for the main Hospital Server:
   - Section 4: Brute-Force Protection (Account Throttle + IP Rate Limiting)
 """
 
+import base64
+import json
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -29,6 +31,7 @@ from scripts.attacker.ui import CYAN, GREEN, RED, YELLOW, DemoTracker
 
 DOCTOR_SMITH = {"username": "dr_smith", "password": "password123"}
 DOCTOR_HOUSE = {"username": "dr_house", "password": "password123"}
+PATIENT_JOHN = {"username": "patient_john", "password": "password123"}
 RESEARCHER_ALICE = {"username": "researcher_alice", "password": "password123"}
 
 
@@ -74,9 +77,9 @@ def run_mtls_suite(
     tracker.detail("Server response", summary, GREEN if resp.status_code == 200 else RED)
     tracker.record("mTLS", "Valid mutual TLS handshake", "POSITIVE", resp.status_code == 200, summary)
 
-    # 2.2 ATTACK — Untrusted smartphone / attacker connects with NO client cert
+    # 2.2 ATTACK — Untrusted smartphone / attacker connects with NO client cert [SR-A7]
     tracker.case_header(
-        "2.2", "ATTACK", "Missing Client Certificate (Untrusted Device on mTLS Port)",
+        "2.2", "ATTACK", "Missing Client Certificate — mTLS Bypass (SR-A7)",
         "Untrusted smartphone attempts to connect directly to the mTLS Hospital API without a cert.",
     )
     blocked, msg = False, ""
@@ -88,7 +91,7 @@ def run_mtls_suite(
             blocked = True
             msg = f"TLS Handshake rejected ({type(exc).__name__})"
     tracker.detail("Result", msg, YELLOW if blocked else RED)
-    tracker.record("mTLS", "No client certificate rejected", "ATTACK", blocked, msg)
+    tracker.record("mTLS", "No client certificate rejected (SR-A7)", "ATTACK", blocked, msg)
 
     # 2.3 ATTACK — Rogue self-signed / untrusted CA client certificate
     tracker.case_header(
@@ -190,18 +193,31 @@ def run_auth_rbac_suite(
         tracker.detail("Server response", summary, YELLOW)
         tracker.record("AUTH/RBAC", "Missing JWT token rejected", "ATTACK", r.status_code == 401, summary)
 
-        # 3.4 ATTACK — Tampered JWT signature
+        # 3.4 ATTACK — JWT Role Tampering (show payload before/after -> 401) [SR-C1]
         tracker.case_header(
-            "3.4", "ATTACK", "Tampered JWT Token (Modified Signature Byte)",
-            "Attacker modifies the last character of a valid JWT to attempt forgery.",
+            "3.4", "ATTACK", "JWT Role Tampering — Payload Before/After (SR-C1)",
+            "patient_john decodes JWT payload, edits role to 'doctor', keeps old signature -> 401.",
         )
-        tampered_tok = smith_access[:-1] + ("A" if smith_access[-1] != "A" else "B")
-        tracker.detail("Original tail", f"...{smith_access[-16:]}", CYAN)
-        tracker.detail("Tampered tail", f"...{tampered_tok[-16:]}", RED)
+        login_john = s.post(f"{base}/api/auth/login", json=PATIENT_JOHN, timeout=5)
+        john_access = login_john.json()["access_token"]
+        john_headers = {"Authorization": f"Bearer {john_access}"}
+
+        h_b64, p_b64, sig_b64 = john_access.split(".")
+        orig_payload = json.loads(
+            base64.urlsafe_b64decode(p_b64 + "=" * (-len(p_b64) % 4)).decode("utf-8")
+        )
+        tampered_payload = {**orig_payload, "role": "doctor"}
+        new_p_b64 = base64.urlsafe_b64encode(
+            json.dumps(tampered_payload, separators=(",", ":")).encode("utf-8")
+        ).rstrip(b"=").decode("ascii")
+        tampered_tok = f"{h_b64}.{new_p_b64}.{sig_b64}"
+
+        tracker.detail("Payload BEFORE", json.dumps(orig_payload), CYAN)
+        tracker.detail("Payload AFTER", json.dumps(tampered_payload), RED)
         r = s.get(f"{base}/api/doctor/patients", headers={"Authorization": f"Bearer {tampered_tok}"}, timeout=5)
         summary = _format_resp(r)
         tracker.detail("Server response", summary, YELLOW)
-        tracker.record("AUTH/RBAC", "Tampered JWT signature rejected", "ATTACK", r.status_code == 401, summary)
+        tracker.record("AUTH/RBAC", "JWT role tampering rejected (SR-C1)", "ATTACK", r.status_code == 401, summary)
 
         # 3.5 ATTACK — Expired JWT token
         tracker.case_header(
@@ -231,9 +247,19 @@ def run_auth_rbac_suite(
         ok = r.status_code == 401 and "Invalid token type" in r.text
         tracker.record("AUTH/RBAC", "Refresh token rejected as access", "ATTACK", ok, summary)
 
-        # 3.7 ATTACK — Role-Based Access Control (Researcher -> Doctor route)
+        # 3.7 ATTACK — Patient -> Doctor route [SR-C3]
         tracker.case_header(
-            "3.7", "ATTACK", "Vertical Privilege Escalation (Researcher -> Doctor Route)",
+            "3.7", "ATTACK", "Privilege Escalation — Patient Calls Doctor Route (SR-C3)",
+            "patient_john uses a valid patient JWT to request /api/doctor/patients -> 403.",
+        )
+        r = s.get(f"{base}/api/doctor/patients", headers=john_headers, timeout=5)
+        summary = _format_resp(r)
+        tracker.detail("Server response", summary, YELLOW)
+        tracker.record("AUTH/RBAC", "Patient blocked from doctor API (SR-C3)", "ATTACK", r.status_code == 403, summary)
+
+        # 3.8 ATTACK — Role-Based Access Control (Researcher -> Doctor route)
+        tracker.case_header(
+            "3.8", "ATTACK", "Vertical Privilege Escalation (Researcher -> Doctor Route)",
             "researcher_alice attempts to read raw patient identities via /api/doctor/patients.",
         )
         r = s.get(f"{base}/api/doctor/patients", headers=alice_headers, timeout=5)
@@ -241,9 +267,9 @@ def run_auth_rbac_suite(
         tracker.detail("Server response", summary, YELLOW)
         tracker.record("AUTH/RBAC", "Researcher blocked from doctor API", "ATTACK", r.status_code == 403, summary)
 
-        # 3.8 ATTACK — Role-Based Access Control (Doctor -> Researcher route)
+        # 3.9 ATTACK — Role-Based Access Control (Doctor -> Researcher route)
         tracker.case_header(
-            "3.8", "ATTACK", "Cross-Role Violation (Doctor -> Researcher Route)",
+            "3.9", "ATTACK", "Cross-Role Violation (Doctor -> Researcher Route)",
             "dr_smith attempts to query /api/researcher/anonymized-data.",
         )
         r = s.get(f"{base}/api/researcher/anonymized-data", headers=smith_headers, timeout=5)
@@ -251,9 +277,9 @@ def run_auth_rbac_suite(
         tracker.detail("Server response", summary, YELLOW)
         tracker.record("AUTH/RBAC", "Doctor blocked from researcher API", "ATTACK", r.status_code == 403, summary)
 
-        # 3.9 ATTACK — Horizontal Privilege Escalation / IDOR (dr_house -> dr_smith's patient_jane)
+        # 3.10 ATTACK — Horizontal Privilege Escalation / IDOR (dr_house -> dr_smith's patient_jane) [SR-C3]
         tracker.case_header(
-            "3.9", "ATTACK", "Horizontal Privilege Escalation / IDOR (Unauthorized Patient)",
+            "3.10", "ATTACK", "Horizontal Privilege Escalation / IDOR — Wrong Doctor (SR-C3)",
             "dr_house attempts to read measurements of patient_jane (assigned only to dr_smith).",
         )
         login_house = s.post(f"{base}/api/auth/login", json=DOCTOR_HOUSE, timeout=5)
@@ -264,9 +290,9 @@ def run_auth_rbac_suite(
             summary = _format_resp(r)
             tracker.detail("Target patient", f"patient_jane (id={jane_id})", RED)
             tracker.detail("Server response", summary, YELLOW)
-            tracker.record("AUTH/RBAC", "IDOR: dr_house -> patient_jane", "ATTACK", r.status_code == 403, summary)
+            tracker.record("AUTH/RBAC", "IDOR: dr_house -> patient_jane (SR-C3)", "ATTACK", r.status_code == 403, summary)
         else:
-            tracker.record("AUTH/RBAC", "IDOR: dr_house -> patient_jane", "ATTACK", False, "patient_jane not found in DB")
+            tracker.record("AUTH/RBAC", "IDOR: dr_house -> patient_jane (SR-C3)", "ATTACK", False, "patient_jane not found in DB")
 
 
 def run_ratelimit_suite(
@@ -285,7 +311,7 @@ def run_ratelimit_suite(
             reset_limiter_fn()
         target_user = f"victim_demo_{int(time.time())}"
         tracker.case_header(
-            "4.1", "ATTACK", f"Credential Brute-Force — Account Throttle (Threshold={LOGIN_FAILURE_THRESHOLD})",
+            "4.1", "ATTACK", f"Credential Brute-Force — Account Throttle (Threshold={LOGIN_FAILURE_THRESHOLD}, SR-C1)",
             f"Attacker sends {LOGIN_FAILURE_THRESHOLD} bad passwords for '{target_user}', then tries a {LOGIN_FAILURE_THRESHOLD + 1}th.",
         )
         statuses = []
@@ -297,13 +323,13 @@ def run_ratelimit_suite(
         tracker.detail("First attempts", ", ".join(statuses) + " (rejected as 401)", CYAN)
         tracker.detail("Next attempt", summary, YELLOW)
         ok = r_blocked.status_code == 429 and "Too many failed attempts" in r_blocked.text
-        tracker.record("RATELIMIT", "Account throttle blocks brute-force", "ATTACK", ok, summary)
+        tracker.record("RATELIMIT", "Account throttle blocks brute-force (SR-C1)", "ATTACK", ok, summary)
 
         # 4.2 ATTACK — IP-level rate limit (SR-E1) with rotating usernames (credential stuffing)
         if reset_limiter_fn:
             reset_limiter_fn()
         tracker.case_header(
-            "4.2", "ATTACK", f"Credential Stuffing — IP Rate Limit ({RATE_LIMIT_LOGIN_PER_IP} req/min)",
+            "4.2", "ATTACK", f"Credential Stuffing — IP Rate Limit ({RATE_LIMIT_LOGIN_PER_IP} req/min, SR-E1)",
             "Attacker rotates usernames to evade account throttle; IP layer stops the flood.",
         )
         hit_429 = None
@@ -324,4 +350,4 @@ def run_ratelimit_suite(
             summary = "Did not trigger 429"
             ok = False
         tracker.detail("Server response", summary, YELLOW if ok else RED)
-        tracker.record("RATELIMIT", "IP rate limit stops stuffing", "ATTACK", ok, summary)
+        tracker.record("RATELIMIT", "IP rate limit stops stuffing (SR-E1)", "ATTACK", ok, summary)

@@ -1,5 +1,23 @@
+# scripts/attacker/run_demo.py
+"""
+Master Visual Attacker Showcase for Teacher Demonstration.
 
+Runs positive (legitimate) flows AND negative (attack) scenarios across:
+  - --suite top7      : The 7 recommended high-impact SR attacks (SR-A7, SR-C1, SR-C3, SR-A2, SR-A1)
+  - --suite all       : Full coverage (Ingest + mTLS + Auth/JWT/RBAC/IDOR + Rate Limit + Audit Chain)
+  - --suite ingest    : BLE Sensor -> Untrusted Smartphone -> Hospital Edge Ingest (/api/ingest)
+  - --suite mtls      : Mutual TLS on the Main Hospital Server
+  - --suite auth      : Authentication, JWT Integrity & RBAC / IDOR Authorization
+  - --suite ratelimit : Brute-Force Protection (Account Throttle & IP Rate Limiting)
 
+Usage (Self-hosted — starts real TLS/mTLS servers automatically, zero setup):
+  python -u scripts/attacker/run_demo.py --suite top7 --step
+  python -u scripts/attacker/run_demo.py
+  python -u scripts/attacker/run_demo.py --step
+
+Usage (Against already-running servers):
+  python -u scripts/attacker/run_demo.py --live --hospital-url https://localhost:8443 --ingest-url https://localhost:8444
+"""
 
 import argparse
 import socket
@@ -28,12 +46,13 @@ from scripts.attacker.attack_hospital import (
     run_ratelimit_suite,
 )
 from scripts.attacker.attack_ingest import run_ingest_suite
-from scripts.attacker.ui import CYAN, GREEN, RED, DemoTracker
+from scripts.attacker.attack_top7 import run_top7_suite
+from scripts.attacker.ui import CYAN, GREEN, RED, RESET, DemoTracker
 
 
 @contextmanager
 def _start_uvicorn_tls(app, certs_dir: Path, require_client_cert: bool):
-    
+    """Starts a real uvicorn HTTPS server on an OS-assigned localhost port."""
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -44,9 +63,9 @@ def _start_uvicorn_tls(app, certs_dir: Path, require_client_cert: bool):
             ssl_ca_certs=str(certs_dir / "ca.crt") if require_client_cert else None,
             ssl_cert_reqs=ssl.CERT_REQUIRED if require_client_cert else ssl.CERT_NONE,
             log_level="critical",
-            timeout_keep_alive=1,
             lifespan="on",
-            timeout_graceful_shutdown=2,
+            timeout_keep_alive=1,
+            timeout_graceful_shutdown=1,
         )
         server = uvicorn.Server(config)
         thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
@@ -78,7 +97,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Visual positive & negative security demo.")
     parser.add_argument(
         "--suite",
-        choices=["all", "ingest", "mtls", "auth", "ratelimit"],
+        choices=["all", "top7", "ingest", "mtls", "auth", "ratelimit"],
         default="all",
         help="Which security layer(s) to demonstrate (default: all)",
     )
@@ -106,6 +125,8 @@ def main() -> int:
             doc_cert = (str(certs_dir / "doctor.crt"), str(certs_dir / "doctor.key")) if args.hospital_url.startswith("https") else None
             ingest_verify = str(certs_dir / "ca.crt") if args.ingest_url.startswith("https") else False
 
+            if args.suite == "top7":
+                run_top7_suite(tracker, args.hospital_url, args.ingest_url, certs_dir)
             if args.suite in ("all", "ingest"):
                 run_ingest_suite(tracker, args.ingest_url, verify=ingest_verify, smartphone_url=args.smartphone_url)
             if args.suite in ("all", "mtls") and args.hospital_url.startswith("https"):
@@ -117,7 +138,7 @@ def main() -> int:
             _check_audit_chain(tracker)
         return tracker.print_summary()
 
-    
+    # Self-hosted mode: generate ephemeral trusted + rogue CAs and boot real servers
     with tempfile.TemporaryDirectory(prefix="hospital-demo-") as tmp_dir:
         tmp = Path(tmp_dir)
         trusted_dir = tmp / "trusted"
@@ -128,13 +149,15 @@ def main() -> int:
         ca_crt = str(trusted_dir / "ca.crt")
         doc_cert = (str(trusted_dir / "doctor.crt"), str(trusted_dir / "doctor.key"))
 
-        print(f"  {CYAN}Starting embedded TLS Edge Ingest server (no client cert) and mTLS Hospital server...{CYAN}")
+        print(f"  {CYAN}Starting embedded TLS Edge Ingest server (no client cert) and mTLS Hospital server...{RESET}")
         limiter.reset()
 
         with (
             _start_uvicorn_tls(ingest_app, trusted_dir, require_client_cert=False) as ingest_url,
             _start_uvicorn_tls(hospital_app, trusted_dir, require_client_cert=True) as hospital_url,
         ):
+            if args.suite == "top7":
+                run_top7_suite(tracker, hospital_url, ingest_url, trusted_dir, reset_limiter_fn=limiter.reset)
             if args.suite in ("all", "ingest"):
                 run_ingest_suite(tracker, ingest_url, verify=ca_crt, smartphone_url=args.smartphone_url)
             if args.suite in ("all", "mtls"):
@@ -150,24 +173,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-
-
-
-"""
-Master Visual Attacker Showcase for Teacher Demonstration.
-
-Runs positive (legitimate) flows AND negative (attack) scenarios across:
-  1. BLE Sensor -> Untrusted Smartphone -> Hospital Edge Ingest (/api/ingest)
-  2. Mutual TLS (mTLS) on the Main Hospital Server
-  3. Authentication, JWT Integrity & RBAC / IDOR Authorization
-  4. Brute-Force Protection (Account Throttle & IP Rate Limiting)
-  5. Tamper-Evident Audit Log Hash Chain Verification
-
-Usage (Self-hosted — starts real TLS/mTLS servers automatically, zero setup):
-  python scripts/attacker/run_demo.py
-  python scripts/attacker/run_demo.py --step            # Pause between every scenario to present to teacher
-  python scripts/attacker/run_demo.py --suite ingest    # Only run BLE/Smartphone/Ingest attacks
-
-Usage (Against already-running servers):
-  python scripts/attacker/run_demo.py --live --hospital-url https://localhost:8443 --ingest-url https://localhost:8444
-"""
