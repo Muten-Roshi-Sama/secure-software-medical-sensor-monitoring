@@ -83,77 +83,48 @@ This keeps security-critical code in one auditable place.
 ---
 
 
-## Quick Start
-### 1. Environment Setup
-```bash
-python3 --version          # 3.11+
-python3 -m venv venv
-source venv/bin/activate   # Windows: .\venv\Scripts\activate
-pip install --upgrade pip
-pip install -r requirements.txt
-```
+## Quick Start (venv)
 
+For setup using venv or Docker, see [HOWTORUN.md](HOWTORUN.md).
 
-### 2. Generate mTLS Certificates
-Creates a local CA (7 days), server cert (`localhost`), and client certs (doctor, researcher — 24h each) in `.tls/mtls/`. Refuses to overwrite existing directory.
-
-```bash
-python -m src.hospital.security.generate_demo_certs
-# Or: python src/hospital/security/generate_demo_certs.py
-```
-
-### 3. Start Servers
-- One is dedicated for the trusted hospital devices (doctors, researchers) and uses mTLS.
-- The other is separate and for the untrusted patients smartphones, TLS only.
-
-```python
-# Terminal 1: Internal Portal (mTLS, Port 8000)
-python -m uvicorn src.hospital.main:app \
-    --host 127.0.0.1 --port 8000 \
-    --ssl-keyfile .tls/mtls/hospital.key \
-    --ssl-certfile .tls/mtls/hospital.crt \
-    --ssl-ca-certs .tls/mtls/ca.crt \
-    --ssl-cert-reqs 2
-
-# Terminal 2: Edge Ingest (TLS-only, Port 8443)
-python -m uvicorn src.hospital.ingest_app:app \
-    --host 127.0.0.1 --port 8443 \
-    --ssl-keyfile .tls/mtls/hospital.key \
-    --ssl-certfile .tls/mtls/hospital.crt
-
-```
-Notes :
-- `--ssl-cert-reqs 2` = `CERT_REQUIRED` (mutual TLS: server verifies client cert)
-- Health check: `https://localhost:8000/`
-
-
-### 4. Run a Client (separate terminal, same venv)
-```bash
-python -m src.doctor.main
-# Press Enter for defaults (dr_smith / password123)
-```
-The CLI:
-1. Presents its client certificate (mTLS handshake)
-2. Verifies server CA + hostname
-3. Logs in with username/password -> gets JWT
-4. Fetches assigned patients + their measurements
-
-> **Note:** The client certificate authenticates the *device*, not the *user*. JWT + RBAC still enforce identity and authorization.
-
-### 5. Run Tests
-```bash
-# All tests (uses temp in-memory DB, real mTLS handshakes)
-pytest tests/ -v
-
-# Specific suites
-pytest tests/hospital/security/test_audit.py -v
-pytest tests/hospital/routes/test_auth.py -v
-pytest tests/hospital/test_tls.py -v
-```
 
 
 ---
 # Design
+
+
+## 1. Data Model (SQLModel)
+
+
+```
+User (Patient/Doctor/Researcher)
+  │
+  ├── Sensor (owned by Patient)
+  │     └── Measurement (encrypted sensor data)
+  │
+  ├── DoctorPatientLink (many-to-many, enforces object-level auth)
+  │
+  └── AnonymMeasurement (researcher view: sensor_type + value + time, no IDs)
+```
+
+Defined using SQLModel in `src/hospital/models.py`.
+Relational model: 
+- Patients own Sensors. 
+- Sensors generate Measurements. 
+- DoctorPatientLink enforces object-level access control (SR-C3). 
+- AnonymMeasurement enforces privacy for researchers (SR-C5).
+- AuditLog stores actions and their hash chain.
+
+On startup, `seed_db()` calls `SQLModel.metadata.create_all(engine)` before
+checking for existing users. This adds the missing `audit_log` table without
+dropping tables or changing existing rows. Existing users prevent demo seeding.
+Use normal startup to add the table; do not use `/api/dev/reset` or `/delete`.
+The committed `hospital.db` remains the main version. Tests check this startup
+path using temporary data; they do not migrate the working database.
+
+
+
+
 
 ## 1. mTLS Design
 | Requirement | Channel | Mechanism |
@@ -293,8 +264,8 @@ Notes :
 
 
 
-## 4. Rate Limiting (Two-Layer Defense)
-There are 2 types of attacks we need to manage ([Source - Login Rate Limiting and Brute-Force Protection in FastAPI](https://dhairyasenjaliya.com/blog/fastapi-login-rate-limiting-brute-force-protection)) : 
+## 4. Rate Limiting
+There are 2 types of attacks we need to manage ([Inspired from - Login Rate Limiting and Brute-Force Protection in FastAPI](https://dhairyasenjaliya.com/blog/fastapi-login-rate-limiting-brute-force-protection)) : 
 - **Brute force** : One IP, many passwords on one account. Solved by adding a per-account counter (e.g., 5 failures / 15 min)
 
 - **Credential stuffing** : Many IPs, one password across many accounts	Solved by adding a per-IP counter (e.g., 10 attempts / min)
@@ -348,14 +319,6 @@ based on our own estimates, can be changed
 - The IP limit from the @limiter.limit("60/minute") decorator is enough.
 
 
-### Dependencies & Implementation
-add to `requirements.txt` :
-```bash
-slowapi[redis]
-redis
-```
-
-
 ### Usage in other files
 - create base RL functions in (`rate_limit.py`).
 ```python
@@ -383,45 +346,12 @@ Pytest:
 
 
 
-## 5. Data Model (SQLModel)
-
-
-```
-User (Patient/Doctor/Researcher)
-  │
-  ├── Sensor (owned by Patient)
-  │     └── Measurement (encrypted sensor data)
-  │
-  ├── DoctorPatientLink (many-to-many, enforces object-level auth)
-  │
-  └── AnonymMeasurement (researcher view: sensor_type + value + time, no IDs)
-```
-
-Defined using SQLModel in `src/hospital/models.py`.
-Relational model: 
-- Patients own Sensors. 
-- Sensors generate Measurements. 
-- DoctorPatientLink enforces object-level access control (SR-C3). 
-- AnonymMeasurement enforces privacy for researchers (SR-C5).
-- AuditLog stores actions and their hash chain.
-
-On startup, `seed_db()` calls `SQLModel.metadata.create_all(engine)` before
-checking for existing users. This adds the missing `audit_log` table without
-dropping tables or changing existing rows. Existing users prevent demo seeding.
-Use normal startup to add the table; do not use `/api/dev/reset` or `/delete`.
-The committed `hospital.db` remains the main version. Tests check this startup
-path using temporary data; they do not migrate the working database.
-
 
 
 
 ## 6. Dev routes (disabled in prod)
 Manage the database using `/data/seed.json` (disabled in production via ENV) :
 ```bash
-
-# TODO : fix internal server error when running /reset
-
-
 # RESET the database
 curl --cacert .tls/mtls/ca.crt --cert .tls/mtls/doctor.crt --key .tls/mtls/doctor.key -X POST https://localhost:8000/api/dev/reset
 
@@ -563,77 +493,7 @@ pytest tests/hospital/security/test_ingest.py -v
 ```
 
 
-
-
-Changelog :
-- Database Models updated to include sensors public key and Measurement Counters.
-- New route : `ingest.py`, uses TLS, separate from Doctor/researcher endpoints.
-
-
-
-
-
-
 ---
-
-
-
-
-
-
-
-
-
-
-
----
-
-## TODO (Remaining Work)
-The smartphone relays opaque ciphertext. The hospital decrypts it using a shared AES-GCM key (SR-A1, SR-A2, SR-A3).
-
-Run the simulation (sends data to the running server):
-
-
-TODO :
-- External audit checkpoints and write-once storage (SR-D2)
-- Rate limiting across multiple server processes (SR-E1)
-- Data Ingestion Endpoint (SR-A1, SR-A2, SR-A3)
-- Smartphone transport (SR-A6): separate smartphone branch
-
-- Broader account and network rate limiting (SR-E1); the relay already has body,
-  response, deadline and concurrency limits.
-- Database rollback/deletion and user/assignment-table integrity.
-
-
-
----
----
-
-## TODO (Remaining)
-Requirements :
-- Audit Logging (SR-D2): External checkpoints and write-once storage.
-- Rate Limiting (SR-E1): Coordinate account limits across multiple server processes.
-- Secure Transport (SR-A6): HTTPS / TLS configuration.
-- Attacker Scripts: Write /attacker/main.py to demo negative scenarios live.
-
-Presentation :
-- use /doctor, /researcher... to add a small script/UI to show the flow of each user for the presentation
-- use /attacker to add small scripts that try to break (reuse pytests but add visual).
-
-
-
-Dockerization: 
-- Create Dockerfile and docker-compose.yml.
-
-
-
-
-
-
-
-
-
-
 ---
 ---
 
@@ -672,6 +532,15 @@ All secrets, keys, thresholds externalized in `src/hospital/config.py` (12-facto
 ---
 ### Dev changelog
 
+- **V1.3** - **Split architecture & sensor ingestion complete.**
+  - Dual-server design: mTLS portal (port 8000) for doctors/researchers + TLS-only ingest (port 8443) for smartphones.
+  - Sensor encryption: AES-GCM confidentiality (SR-A1) + Ed25519 signatures for non-repudiation (SR-A2).
+  - Replay protection: strictly increasing counter + 5-minute timestamp freshness window (SR-A2).
+  - Key provisioning scripts: `scripts/sensors-keys/` for Ed25519 keypair generation & verification (SR-A3).
+  - Smartphone relay: untrusted BLE→HTTPS forwarder on port 8001 with `/inspect` demo endpoint (SR-A6).
+  - Patient routes moved to ingest server (TLS-only); proven absent from mTLS portal via `test_patient_routes_not_mounted_on_portal`.
+  - Audit tooling: HTTP→mTLS proxy (`audit_proxy.py`) for browser viewing + automated attack runner (`demo_attacks.py`, 9 attacks).
+  - Full test coverage: `test_ingest.py` (6 tests), split client tests for portal vs. ingest.
 
 - V1.2 - Added Data Ingestion Endpoint (AES-GCM decryption) and Sensor simulation script. Added interactive Doctor CLI for presentation.
 - V1.1 - Added Researcher and Patient routes, including strict object-level access control and role isolation. Restructured test directories to mirror /src. Added conftest.py for shared test fixtures.
